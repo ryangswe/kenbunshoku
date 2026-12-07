@@ -91,8 +91,11 @@ IMAGES=<the card mirror's image folder>    # the `art` paths are relative to it
   --config config.json`. After that, start from the live file, because card updates change it on
   the CDN and the repository's copy only catches up in the next release pull request:
   `curl -s https://cdn.kenbunshoku.com/config.json -o live.json`, edit that, and publish it.
-  `publish --config` refuses a file whose `release` block or `localizedArt` entries differ from
-  the live file's (new languages may be added), unless `--replace-live` is given.
+  `publish --config` refuses a file whose `release` block differs from the live one, that drops or
+  changes a live `localizedArt` entry (new languages may be added) or that turns off a live
+  `namesOnly`, unless `--replace-live` is given; `publish-release` checks the same, apart from the
+  `release` block it sets. A change made this way reaches the repository's copy in the next release
+  pull request.
 - **Switching images off or over:** in a copy of the live file, set `namesOnly: true`, or
   `primary: null` to fall back to the community server, then `publish --env-file .env --config
   live.json` (config only) and `verify`. Installed extensions follow within about an hour.
@@ -191,7 +194,7 @@ its art and its index, and the pointer moves last:
 # version the pointer reaches (RUNTIMES.json), the index on the CDN bound to the bank, remote state
 .venv/bin/python opcdn.py publish-release --env-file .env --release <folder named after its id> \
     --min-version 0.2.0 --geometric <geometric settings file> --geo-manifest-sha256 <manifest sha256> \
-    --config ../config.json --set-pointer --dry-run
+    --config live.json --set-pointer --dry-run   # live.json: a fresh copy of the live config.json
 
 # The same without --dry-run: the files, geometric.json, release.json, a live check, then config.json
 # Afterwards, at any time: the live pointer, its files' bytes, headers, CORS and index

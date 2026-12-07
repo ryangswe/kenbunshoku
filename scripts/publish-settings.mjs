@@ -33,7 +33,7 @@ const CONFIG = join(root, "cdn", "config.json");
 /**
  * Why cdn/config.json must not be published over the live file because of its release pointer, or
  * null. Card updates move the pointer on the CDN and main's copy catches up in the next release pull
- * request (owner, 2026-12-07), so a copy whose `release` block differs from the live one is behind,
+ * request (an owner decision), so a copy whose `release` block differs from the live one is behind,
  * and publishing it would move installs to another release. (`opcdn.py publish --config` refuses
  * the same, and a dropped or changed language too; rollbacks pass it `--replace-live`.) A live file
  * that is not JSON (live null) is replaced, so it is not compared.

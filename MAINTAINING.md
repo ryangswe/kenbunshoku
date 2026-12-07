@@ -46,13 +46,15 @@ not added.
    - its WebP copies, when `config.json`'s primary names a generation (`art/webp<N>/`): `cdn/opcdn.py
      publish-webp` with the same catalog and images and that `--generation`;
    - the index: `cdn/opcdn.py publish-geo --dir <packed folder> --expect-sha256 <manifest sha256>`;
-   - the release: `cdn/opcdn.py publish-release --release <folder> --min-version 0.2.0 --geometric
-     <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config <live file copy>
+   - the release, with a fresh copy of the live settings file (`curl -s
+     https://cdn.kenbunshoku.com/config.json -o live.json`, outside the checkout, just before):
+     `cdn/opcdn.py publish-release --release <folder> --min-version 0.2.0 --geometric
+     <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config live.json
      --set-pointer`, tried with `--dry-run` first. It uploads the release folder, verifies it live, and
-     moves the pointer in that file last. Keep the copy outside the checkout. Main's
-     `cdn/config.json` isn't changed: it catches up with the live file in the next release pull
-     request ([RELEASING.md](RELEASING.md)). Until then, `npm run publish:settings` and `opcdn.py
-     publish --config` refuse a copy whose release pointer or languages differ from the live ones.
+     moves the pointer in that file last. Main's `cdn/config.json` isn't changed: it catches up
+     with the live file in the next release pull request ([RELEASING.md](RELEASING.md)). Until then,
+     `npm run publish:settings` and `opcdn.py publish --config` refuse a copy whose release pointer
+     differs from the live one or that drops or changes a live language.
 
    Publishing needs the CDN account's token: it is the owner's step, or the maintainer's under a
    standing permission the owner gave for updates that add cards and nothing else, which applies
