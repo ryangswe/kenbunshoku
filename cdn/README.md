@@ -93,7 +93,9 @@ IMAGES=<the card mirror's image folder>    # the `art` paths are relative to it
   `curl -s https://cdn.kenbunshoku.com/config.json -o live.json`, edit that, and publish it.
   `publish --config` refuses a file whose `release` block differs from the live one, that drops or
   changes a live `localizedArt` entry (new languages may be added), that turns off a live
-  `namesOnly` or that turns the geometric stage back on after a live `geometric: false`, unless
+  `namesOnly`, that turns the geometric stage back on after a live `geometric: false`, or that
+  moves the pictures back from the live WebP generation to the originals or an earlier generation
+  (an emergency `primary: null` or `namesOnly: true` file still goes through), unless
   `--replace-live` is given; `publish-release` checks the same, apart from the
   `release` block it sets. A change made this way reaches the repository's copy in the next release
   pull request.
@@ -138,7 +140,9 @@ The originals stay where they are, as the first fallback: installs still on an o
 - **A new set:** after `publish`, run `publish-webp` with the same catalog and generation; only the new
   pictures are encoded. `publish --config` and `publish-release --config` refuse a `config.json` whose
   primary names a generation that lacks a copy of any picture in `art/index.json` (a `namesOnly` file
-  is never held back), and `verify` checks the generation the live primary names.
+  is never held back), and `verify` checks the generation the live primary names. Once the live
+  primary is a generation, a copy of the settings file must keep it (or name a later one), so start
+  every `config.json` from a fresh copy of the live file.
 - **A replaced original** (a better scan): a generation never changes a copy, so `publish-webp` refuses
   it. Publish every copy into the next generation (`--generation 2`), then point the primary at
   `art/webp2/`. Viewers download each card once more; the old generation can stay.

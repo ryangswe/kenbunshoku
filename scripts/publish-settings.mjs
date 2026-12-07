@@ -35,9 +35,9 @@ const CONFIG = join(root, "cdn", "config.json");
  * null. Card updates move the pointer on the CDN and main's copy catches up in the next release pull
  * request (an owner decision), so a copy whose `release` block differs from the live one is behind,
  * and publishing it would move installs to another release. (`opcdn.py publish --config` refuses
- * the same, a dropped or changed language, and an undone live `namesOnly: true` or
- * `geometric: false` too; rollbacks pass it `--replace-live`.) A live file that is not JSON (live
- * null) is replaced, so it is not compared.
+ * the same, a dropped or changed language, an undone live `namesOnly: true` or `geometric: false`,
+ * and pictures moved back from the live WebP copies too; rollbacks pass it `--replace-live`.) A
+ * live file that is not JSON (live null) is replaced, so it is not compared.
  */
 export function releaseProblem(live, local) {
   if (live === null || live === undefined) return null;
