@@ -29,6 +29,10 @@ moved.
 - A row for the version in `cdn/RUNTIMES.json` (the vendored toolkit commit, ONNX Runtime Web and
   the bundled card release). `store/record-facts.json` names the bundled card release too, and
   moves with it.
+- `cdn/config.json` equal to the live settings file apart from the update notice (`curl -s
+  https://cdn.kenbunshoku.com/config.json`). Card updates move its release pointer and add languages
+  on the CDN only, so main's copy can be behind; `npm run publish:settings` (step 4) refuses one
+  that is.
 - The update notice in `cdn/config.json`: `update.latest` at the new version and `update.url` at
   its GitHub release, `https://github.com/ryangswe/kenbunshoku/releases/tag/v<version>`.
 - If the version changes what PRIVACY.md must say, the new text can be in the release pull request

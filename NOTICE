@@ -54,7 +54,7 @@ came from is pinned in vendor/cardvision-browser/cardvision-vendor.json (opencv)
 ------------------------------------------------------------------------------
 One Piece Card Game models (shipped in the built extension's release/ folder)
 License: Apache-2.0
-Upstream: https://huggingface.co/JuicyKaraageNo1/kenbunshoku-onepiece
+Upstream: https://huggingface.co/ryangdev/kenbunshoku-onepiece
 ------------------------------------------------------------------------------
 
 Release B2.1 (id f80d5b56cd907f03; the evaluated release B2, 26a98a0f49a74545, with one

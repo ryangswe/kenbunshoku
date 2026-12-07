@@ -16,7 +16,7 @@
   },
   "updateUrlPrefix": "https://github.com/ryangswe/kenbunshoku/releases",
   "projectUrl": "https://github.com/ryangswe/kenbunshoku",
-  "modelUrl": "https://huggingface.co/JuicyKaraageNo1/kenbunshoku-onepiece",
+  "modelUrl": "https://huggingface.co/ryangdev/kenbunshoku-onepiece",
   "runtimeUrl": "https://github.com/ryangswe/kenbunshoku#built-on-cardvision",
   "maintainerContactUrl": "https://github.com/ryangswe/kenbunshoku/issues",
   "packageName": "kenbunshoku",
