@@ -16,7 +16,7 @@
     "footage": "python3 scripts/build-footage.py"
   },
   "dependencies": {
-    "@remotion/cli": "4.0.529",
+    "@remotion/cli": "4.0.549",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "remotion": "4.0.529"
