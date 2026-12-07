@@ -1203,11 +1203,12 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
     (`publish-release --set-pointer` writes the pointer, `publish-l10n` adds a language), and the
     repository's cdn/config.json only catches up in the next release pull request (an owner
     decision). Until then a copy of it is behind, and publishing it would move installs back to an
-    older release, drop a language or undo an emergency `namesOnly`. So the file's `release` block
-    must equal the live one (not checked for publish-release, which sets it), every live
-    `localizedArt` entry must be in it unchanged (new languages may be added), and a live
-    `namesOnly: true` must stay on. A rollback, or a deliberate switch, passes --replace-live. No
-    live file (HTTP 404) or one that is not JSON has nothing to keep, so it passes."""
+    older release, drop a language, or undo an emergency `namesOnly` or `geometric: false`. So the
+    file's `release` block must equal the live one (not checked for publish-release, which sets it),
+    every live `localizedArt` entry must be in it unchanged (new languages may be added), a live
+    `namesOnly: true` must stay on, and a live `geometric: false` must stay off. A rollback, or a
+    deliberate switch, passes --replace-live. No live file (HTTP 404) or one that is not JSON has
+    nothing to keep, so it passes."""
     get = get or http_get
     status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
     if status == 404:
@@ -1236,6 +1237,8 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
             problems.append(f"it changes the live localizedArt entry {lang!r}")
     if live.get("namesOnly") is True and cfg.get("namesOnly") is not True:
         problems.append("it turns off the live namesOnly switch")
+    if live.get("geometric") is False and cfg.get("geometric") is not False:
+        problems.append("it turns the geometric stage back on, which the live file switches off (geometric: false)")
     if not problems:
         return None
     return ("this config.json is behind the live one: " + "; ".join(problems) + ". Card updates change the live "
@@ -1923,7 +1926,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--geo-manifest-sha256", help="publish-release: the SHA-256 of that index's manifest")
     ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config first")
     ap.add_argument("--replace-live", action="store_true",
-                    help="publish/publish-release --config: allow a release block, language entries or namesOnly that differ from the live config.json's (a rollback, or a deliberate switch)")
+                    help="publish/publish-release --config: allow a release block, language entries, namesOnly or geometric that differ from the live config.json's (a rollback, or a deliberate switch)")
     ap.add_argument("--sessions", action="store_true", help="also start the ONNX Runtime sessions in Node (a new model)")
     ap.add_argument("--candidate", help="verify-release-live: a release id on the CDN, without a pointer")
     ap.add_argument("--config-url", help="verify-release-live: read the pointer from this config.json")
@@ -2725,6 +2728,18 @@ def selftest_releases(refused) -> None:
             "publish-release refuses a config that is behind the live one"
         assert publish_release(SimpleNamespace(**{**vars(sp), "replace_live": True}), tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
                                get=live_off, runtimes=same_models) == 0, "--replace-live lets it through"
+        live_geo_off = lambda url, **k: (200, {}, json.dumps({**cfg, "geometric": False}).encode()) if url.split("?")[0].endswith(CONFIG_KEY) else (404, {}, b"")
+        s3 = FakeS3()
+        assert refused(lambda: publish_release(SimpleNamespace(**{**vars(sp), "dry_run": False}), tgt, s3=s3, node=node_ok, log=lambda _: None,
+                                               get=live_geo_off, runtimes=same_models, verify_live=lambda *a, **k: 1)), \
+            "publish-release keeps a live geometric: false"
+        assert not s3.puts and cfg_file.read_text() == json.dumps(cfg), "refused before anything is written"
+        assert publish_release(SimpleNamespace(**{**vars(sp), "replace_live": True}), tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
+                               get=live_geo_off, runtimes=same_models) == 0, "--replace-live lets geometric back on"
+        cfg_file.write_text(json.dumps({**cfg, "geometric": False}))
+        assert publish_release(sp, tgt, s3=FakeS3(), node=node_ok, log=lambda _: None, get=live_geo_off,
+                               runtimes=same_models) == 0, "a copy that keeps geometric: false goes through, and keeps it"
+        cfg_file.write_text(json.dumps(cfg))
         assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "min_version": None}), FakeS3()))
         assert refused(lambda: pr(args, FakeS3(), node=lambda a: {"ok": False, "reason": "x"})), "the runtime's check refuses"
         assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "set_pointer": True}), FakeS3(), runtimes=new_models)), "a new model needs --sessions"
@@ -2878,6 +2893,11 @@ def selftest_releases(refused) -> None:
             assert lcg(live_is(b"not json"), base_cfg) is None, "a live file that is not JSON"
             assert "HTTP 503" in lcg(live_is(b"", 503), base_cfg), "the live file can't be read"
             assert "turns off the live namesOnly" in lcg({**base_cfg, "namesOnly": True}, base_cfg), "an emergency namesOnly undone"
+            assert lcg(base_cfg, {**base_cfg, "geometric": False}) is None, "an emergency geometric: false from the live file"
+            assert lcg({**base_cfg, "geometric": False}, {**base_cfg, "geometric": False}) is None, "a live geometric: false kept"
+            for back_on in ({**base_cfg}, {**base_cfg, "geometric": None}, {**base_cfg, "geometric": True}):
+                assert "geometric stage back on" in lcg({**base_cfg, "geometric": False}, back_on), back_on
+            assert "geometric stage back on" in live_config_gate("https://cdn.example.org", {**base_cfg, "release": other}, get=live_is({**base_cfg, "geometric": False}), check_release=False), "publish-release keeps it off too"
             assert live_config_gate("https://cdn.example.org", {**base_cfg, "release": other}, get=live_is(base_cfg), check_release=False) is None, "publish-release sets the pointer itself"
             assert "drops" in live_config_gate("https://cdn.example.org", {**base_cfg, "localizedArt": {}}, get=live_is(base_cfg), check_release=False), "publish-release keeps the live languages"
 

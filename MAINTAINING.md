@@ -54,7 +54,8 @@ not added.
      moves the pointer in that file last. Main's `cdn/config.json` isn't changed: it catches up
      with the live file in the next release pull request ([RELEASING.md](RELEASING.md)). Until then,
      `npm run publish:settings` and `opcdn.py publish --config` refuse a copy whose release pointer
-     differs from the live one or that drops or changes a live language.
+     differs from the live one, that drops or changes a live language, or that undoes a live
+     `namesOnly: true` or `geometric: false`.
 
    Publishing needs the CDN account's token: it is the owner's step, or the maintainer's under a
    standing permission the owner gave for updates that add cards and nothing else, which applies
@@ -140,4 +141,6 @@ store listing.
 If a complaint arrives, the settings file can turn pictures off at once (`namesOnly: true`), drop
 the CDN source (`primary: null`), turn the geometric stage off (`geometric: false`) or point every
 install back to its bundled release (remove `release`) without an extension release; installed
-copies follow within about an hour. See [cdn/SETTINGS.md](cdn/SETTINGS.md).
+copies follow within about an hour. See [cdn/SETTINGS.md](cdn/SETTINGS.md). Switching `namesOnly`
+or the geometric stage back on later takes `cdn/opcdn.py publish --config <file> --replace-live`, so
+that an out-of-date copy of the settings file can't undo either switch by mistake.
