@@ -140,4 +140,6 @@ store listing.
 If a complaint arrives, the settings file can turn pictures off at once (`namesOnly: true`), drop
 the CDN source (`primary: null`), turn the geometric stage off (`geometric: false`) or point every
 install back to its bundled release (remove `release`) without an extension release; installed
-copies follow within about an hour. See [cdn/SETTINGS.md](cdn/SETTINGS.md).
+copies follow within about an hour. See [cdn/SETTINGS.md](cdn/SETTINGS.md). Switching `namesOnly`
+or the geometric stage back on later takes `cdn/opcdn.py publish --config <file> --replace-live`, so
+that an out-of-date copy of the settings file can't undo either switch by mistake.

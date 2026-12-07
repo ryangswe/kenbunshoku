@@ -92,8 +92,9 @@ IMAGES=<the card mirror's image folder>    # the `art` paths are relative to it
   the CDN and the repository's copy only catches up in the next release pull request:
   `curl -s https://cdn.kenbunshoku.com/config.json -o live.json`, edit that, and publish it.
   `publish --config` refuses a file whose `release` block differs from the live one, that drops or
-  changes a live `localizedArt` entry (new languages may be added) or that turns off a live
-  `namesOnly`, unless `--replace-live` is given; `publish-release` checks the same, apart from the
+  changes a live `localizedArt` entry (new languages may be added), that turns off a live
+  `namesOnly` or that turns the geometric stage back on after a live `geometric: false`, unless
+  `--replace-live` is given; `publish-release` checks the same, apart from the
   `release` block it sets. A change made this way reaches the repository's copy in the next release
   pull request.
 - **Switching images off or over:** in a copy of the live file, set `namesOnly: true`, or
