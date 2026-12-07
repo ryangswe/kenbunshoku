@@ -25,14 +25,14 @@
     "url": "https://github.com/ryangswe/kenbunshoku/releases/tag/v0.7.1"
   },
   "release": {
-    "id": "0a49cce6a6567bcc",
-    "path": "vision/releases/0a49cce6a6567bcc/release.json",
-    "sha256": "d43a15f3b5f23d293bdcc1c68bddaef2345000d67fa04cdc7b57e29ea5f4efab",
+    "id": "4e8b77305eaf253f",
+    "path": "vision/releases/4e8b77305eaf253f/release.json",
+    "sha256": "736af7c856807b0cd466b08e45a58ada49c642e4ea356eb73416f15dbc6c2f44",
     "minimumExtensionVersion": "0.2.0",
     "geometric": {
-      "path": "vision/releases/0a49cce6a6567bcc/geometric.json",
-      "sha256": "e6f34eb4080f2316430e35fccaeb6b2fe09a6c3b6c278bb47d7e9e7870ae1b00",
-      "manifestSha256": "19eeb81277623b5a9944fb51baf9b7014f29b7c40f650555cbd861ed0b3084df"
+      "path": "vision/releases/4e8b77305eaf253f/geometric.json",
+      "sha256": "edfd148795c7c7c760875d28f5a5bbc3683b10fbe4b68e6d6f44d5ae3af7056b",
+      "manifestSha256": "52086e7a0537149a5449a2e141c1684a034fa705ca001525af2ebd460f5ca1da"
     }
   }
 }
