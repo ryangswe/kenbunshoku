@@ -2917,6 +2917,7 @@ def selftest_releases(refused) -> None:
             assert "back from the WebP copies the live file uses (art/webp1/)" in lcg(on_webp, {**base_cfg, "primary": originals}), "back to the originals"
             assert "back from the WebP copies" in lcg({**base_cfg, "primary": webp2}, on_webp), "an earlier generation"
             assert "back from the WebP copies" in lcg(on_webp, {k: v for k, v in on_webp.items() if k != "primary"}), "a copy without a primary"
+            assert "back from the WebP copies" in lcg(on_webp, {**base_cfg, "primary": {"id": "cdn", "template": "https://cdn.example.org/art/png/{art}"}}), "another source on the same host"
             assert lcg(on_webp, {**base_cfg, "primary": None}) is None, "an emergency primary: null"
             assert lcg(on_webp, {**base_cfg, "primary": originals, "namesOnly": True}) is None, "an emergency namesOnly"
             assert "back from the WebP copies" in live_config_gate("https://cdn.example.org", {**base_cfg, "primary": originals, "release": other}, get=live_is(on_webp), check_release=False), "publish-release keeps the WebP copies too"
