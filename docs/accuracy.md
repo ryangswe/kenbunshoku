@@ -83,4 +83,4 @@ itself off where it is too slow.
 
 The model card has every figure, the comparisons written down before the test (frozen in the
 maintainers' private records before any held-out frame was scored; not a public
-pre-registration), and the caveats: https://huggingface.co/JuicyKaraageNo1/kenbunshoku-onepiece.
+pre-registration), and the caveats: https://huggingface.co/ryangdev/kenbunshoku-onepiece.

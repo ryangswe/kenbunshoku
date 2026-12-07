@@ -5,8 +5,8 @@
 | Release | B2.1, release document id `f80d5b56cd907f03`, game `one-piece-tcg`, 5489 cards in the bank, 5502 in the catalog |
 | Changes | It differs from the evaluated release B2 (26a98a0f49a74545) in one catalog entry, OP09-051_p2 (its name, printing and facets corrected from an upstream metadata error), and so in `bank.identity-groups.json`, where that entry moves from the OP05-067 identity to the OP09-051 identity. The models, the bank vectors and the accept rule are byte-identical. |
 | License | Apache-2.0 (LICENSE beside this file); NOTICE says what it does not cover |
-| Trained by | the open-source cardvision project (toolkit release coming; see https://github.com/ryangswe/kenbunshoku#built-on-cardvision), with its own tools |
-| Published at | https://huggingface.co/JuicyKaraageNo1/kenbunshoku-onepiece |
+| Trained by | the open-source cardvision project (https://github.com/ryangswe/riftsight-vision), with its own tools |
+| Published at | https://huggingface.co/ryangdev/kenbunshoku-onepiece |
 
 ## Detector (`detector.onnx`)
 
