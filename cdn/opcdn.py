@@ -2728,6 +2728,18 @@ def selftest_releases(refused) -> None:
             "publish-release refuses a config that is behind the live one"
         assert publish_release(SimpleNamespace(**{**vars(sp), "replace_live": True}), tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
                                get=live_off, runtimes=same_models) == 0, "--replace-live lets it through"
+        live_geo_off = lambda url, **k: (200, {}, json.dumps({**cfg, "geometric": False}).encode()) if url.split("?")[0].endswith(CONFIG_KEY) else (404, {}, b"")
+        s3 = FakeS3()
+        assert refused(lambda: publish_release(SimpleNamespace(**{**vars(sp), "dry_run": False}), tgt, s3=s3, node=node_ok, log=lambda _: None,
+                                               get=live_geo_off, runtimes=same_models, verify_live=lambda *a, **k: 1)), \
+            "publish-release keeps a live geometric: false"
+        assert not s3.puts and cfg_file.read_text() == json.dumps(cfg), "refused before anything is written"
+        assert publish_release(SimpleNamespace(**{**vars(sp), "replace_live": True}), tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
+                               get=live_geo_off, runtimes=same_models) == 0, "--replace-live lets geometric back on"
+        cfg_file.write_text(json.dumps({**cfg, "geometric": False}))
+        assert publish_release(sp, tgt, s3=FakeS3(), node=node_ok, log=lambda _: None, get=live_geo_off,
+                               runtimes=same_models) == 0, "a copy that keeps geometric: false goes through, and keeps it"
+        cfg_file.write_text(json.dumps(cfg))
         assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "min_version": None}), FakeS3()))
         assert refused(lambda: pr(args, FakeS3(), node=lambda a: {"ok": False, "reason": "x"})), "the runtime's check refuses"
         assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "set_pointer": True}), FakeS3(), runtimes=new_models)), "a new model needs --sessions"

@@ -54,7 +54,8 @@ not added.
      moves the pointer in that file last. Main's `cdn/config.json` isn't changed: it catches up
      with the live file in the next release pull request ([RELEASING.md](RELEASING.md)). Until then,
      `npm run publish:settings` and `opcdn.py publish --config` refuse a copy whose release pointer
-     differs from the live one or that drops or changes a live language.
+     differs from the live one, that drops or changes a live language, or that undoes a live
+     `namesOnly: true` or `geometric: false`.
 
    Publishing needs the CDN account's token: it is the owner's step, or the maintainer's under a
    standing permission the owner gave for updates that add cards and nothing else, which applies
