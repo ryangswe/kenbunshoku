@@ -63,10 +63,18 @@ npm run render     # out/reel-16x9.mp4, out/reel-9x16.mp4, out/poster.png, out/p
 `npm run render` runs `npm run audio`, then `npm run render:frames` (both compositions, without
 sound), then `npm run mux`. To preview and scrub the timeline, use `npm run studio`.
 
-`package.json` overrides `zod` with a patched version, because this Remotion version pins one with
-a known security problem. Remotion therefore prints a version warning for `zod` on each run, and
-`npx remotion versions` reports the same mismatch and exits with status 1. Both are expected, and
-the frames render the same with the override.
+`remotion` and `@remotion/cli` in `package.json` must name the same version, because every Remotion
+package expects the others at its own version. After changing them, `npx remotion versions` should
+say that all packages have the correct version. A Dependabot security update that moves only one
+of them leaves two copies of Remotion installed, so replace it with an update that moves both.
+
+Then compare every frame with the previous version. Install the previous lock file in a separate
+copy of this folder, and in each copy render both compositions as pictures
+(`npx remotion render Reel <folder> --sequence --image-format=png --muted`, then the same for
+`Cutdown`) and the store still. Compare the files' hashes. Every frame should match, except that a
+few `Cutdown` frames around frames 118 to 132 vary slightly between runs even with one version.
+Compare the pictures, not the videos: the encoded videos can differ between versions even when
+every frame is the same.
 
 ## Remake everything from new captures
 
