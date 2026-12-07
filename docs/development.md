@@ -129,7 +129,8 @@ record, which the check compares with `cdn/RUNTIMES.json` (`record-facts.json`).
 
 ## The runtime
 
-`vendor/cardvision-browser/` holds the runtime's built modules from one toolkit commit, with its
+`vendor/cardvision-browser/` holds the runtime's built modules from one commit of the toolkit
+([ryangswe/riftsight-vision](https://github.com/ryangswe/riftsight-vision)), with its
 license and notices: the worker and the runtime, and the toolkit's entries for extensions, with
 their TypeScript declarations. The extension's own code imports the shared hover host, one file
 per realm: `host-content.js` for the content script, `host-compute.js` for the compute frame, and
@@ -224,7 +225,3 @@ was shown (see the comment at its top; it needs `puppeteer-core`, which is not a
   publish-release` the publishing side.
 - TODO (each new set): when a store release bundles a new set, update the set line in the "New
   sets" bullet of the Limits list in [accuracy.md](accuracy.md) (today OP-17, EB-04, ST-36, PRB-02).
-- TODO (unpublished addresses): the cardvision toolkit's repository, its adapt guide and the
-  runtime's source are not public yet. When they are, link them from "Built on cardvision" in the README, the
-  steps in [make-it-yours.md](make-it-yours.md), "The runtime" above and `NOTICE` (the cardvision-browser upstream). The
-  models' `release-legal/` already points at the README's "Built on cardvision", so it needs no change.

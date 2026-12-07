@@ -5,7 +5,7 @@ The files in this folder (release.json, detector.onnx, recognizer.onnx, bank.jso
 bank.identity-groups.json, catalog.json) are licensed under the Apache License,
 Version 2.0. The full text is in the file LICENSE beside this one.
 
-Upstream: https://huggingface.co/JuicyKaraageNo1/kenbunshoku-onepiece
+Upstream: https://huggingface.co/ryangdev/kenbunshoku-onepiece
 
 It differs from the evaluated release B2 (26a98a0f49a74545) in one catalog entry, OP09-051_p2
 (its name, printing and facets corrected from an upstream metadata error), and so in
@@ -25,10 +25,9 @@ What the models are
   * bank.json: one vector per known card, computed by the recognizer from card
     art. It does not contain the art.
 
-Both models were trained by the open-source cardvision project (toolkit release
-coming; see https://github.com/ryangswe/kenbunshoku#built-on-cardvision) on
-labels made on frames of public videos, plus synthetic composites made from
-official card art. No card art, video frame or label is included here.
+Both models were trained by the open-source cardvision project
+(https://github.com/ryangswe/riftsight-vision) on labels made on frames of
+public videos, plus synthetic composites made from official card art. No card art, video frame or label is included here.
 PROVENANCE.md says more.
 
 ------------------------------------------------------------------------------
