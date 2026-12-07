@@ -1141,6 +1141,10 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
         log("note: no --geometric: installs would run this release with the geometric stage off")
     block = pointer_block(lr, min_v, max_v, geo_sha)
     config = planned_config(args, lr, block, t.public_base)
+    if config is not None and not getattr(args, "replace_live", False):  # the rest of the file must not be behind the live one
+        problem = live_config_gate(t.public_base, json.loads(config), get=get, check_release=False)
+        if problem:
+            raise Refused(problem)
     files = lr.pinned + lr.legal + ([lr.geometric] if lr.geometric else []) + [lr.doc_file]
     todo, there = remote_state(s3, t.bucket, files, args.fix_metadata)
     log(f"remote: {len(todo)} to upload, {len(there)} already there")
@@ -1191,6 +1195,53 @@ def pointer_gate(public_base: str, rel: dict, get=None, runtimes: Optional[dict]
     if (verify_live or verify_release_live)(public_base, candidate=rel["id"], expect_sha=rel["sha256"], geometric=rel.get("geometric")):
         return f"config.json points at release {rel['id']}, which does not verify live"
     return None
+
+
+def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool = True) -> Optional[str]:
+    """`publish --config` and `publish-release --config` without --replace-live: why this file may not
+    replace the live config.json, or None. Card updates change the live file on their own
+    (`publish-release --set-pointer` writes the pointer, `publish-l10n` adds a language), and the
+    repository's cdn/config.json only catches up in the next release pull request (an owner
+    decision). Until then a copy of it is behind, and publishing it would move installs back to an
+    older release, drop a language or undo an emergency `namesOnly`. So the file's `release` block
+    must equal the live one (not checked for publish-release, which sets it), every live
+    `localizedArt` entry must be in it unchanged (new languages may be added), and a live
+    `namesOnly: true` must stay on. A rollback, or a deliberate switch, passes --replace-live. No
+    live file (HTTP 404) or one that is not JSON has nothing to keep, so it passes."""
+    get = get or http_get
+    status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
+    if status == 404:
+        return None
+    if status != 200:
+        return f"could not read the live config.json to compare with (HTTP {status}); try again, or pass --replace-live"
+    try:
+        live = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(live, dict):
+        return None
+    problems = []
+    name = lambda r: r.get("id", "?") if isinstance(r, dict) else "none"
+    if check_release and live.get("release") != cfg.get("release"):
+        lr, cr = live.get("release"), cfg.get("release")
+        if name(lr) == name(cr):
+            problems.append(f"its release block differs from the live one (both name release {name(cr)})")
+        else:
+            problems.append(f"it names release {name(cr)}, but the live file names {name(lr)}")
+    mine = cfg.get("localizedArt") if isinstance(cfg.get("localizedArt"), dict) else {}
+    for lang, entry in sorted((live.get("localizedArt") or {}).items()):
+        if lang not in mine:
+            problems.append(f"it drops the live localizedArt entry {lang!r}")
+        elif mine[lang] != entry:
+            problems.append(f"it changes the live localizedArt entry {lang!r}")
+    if live.get("namesOnly") is True and cfg.get("namesOnly") is not True:
+        problems.append("it turns off the live namesOnly switch")
+    if not problems:
+        return None
+    return ("this config.json is behind the live one: " + "; ".join(problems) + ". Card updates change the live "
+            "file on their own, and the repository's copy catches up in the next release pull request. Start "
+            "from a fresh copy of the live file instead, or bring the repository's copy up to date in a pull request "
+            "(for a rollback or a deliberate switch, pass --replace-live)")
 
 
 # ---------------------------------------------------------------------------- CLI
@@ -1871,6 +1922,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--geometric", help="publish-release: the release's geometric settings file (index.path on this CDN)")
     ap.add_argument("--geo-manifest-sha256", help="publish-release: the SHA-256 of that index's manifest")
     ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config first")
+    ap.add_argument("--replace-live", action="store_true",
+                    help="publish/publish-release --config: allow a release block, language entries or namesOnly that differ from the live config.json's (a rollback, or a deliberate switch)")
     ap.add_argument("--sessions", action="store_true", help="also start the ONNX Runtime sessions in Node (a new model)")
     ap.add_argument("--candidate", help="verify-release-live: a release id on the CDN, without a pointer")
     ap.add_argument("--config-url", help="verify-release-live: read the pointer from this config.json")
@@ -1939,6 +1992,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             raise Refused("nothing to do: give --catalog/--images and/or --config")
         t = target_from_env()
         files, artless, cards, config = build(args, t.public_base)
+        # A copy that is behind the live file must not move the pointer back or drop a language.
+        if config is not None and args.command == "publish" and not args.replace_live:  # a dry run checks it too
+            problem = live_config_gate(t.public_base, json.loads(config))
+            if problem:
+                raise Refused(problem + "; nothing written")
         # A pointer only ever moves to a folder that verifies live (this covers rollbacks too).
         rel = json.loads(config).get("release") if config is not None else None
         if rel and args.command == "publish":  # a dry run checks it too
@@ -2661,6 +2719,12 @@ def selftest_releases(refused) -> None:
         s3 = FakeS3()
         assert pr(SimpleNamespace(**{**vars(args), "set_pointer": True}), s3) == 0 and not s3.puts, "dry run writes nothing"
         assert cfg_file.read_text() == json.dumps(cfg), "a dry run leaves the config file as it was"
+        live_off = lambda url, **k: (200, {}, json.dumps({**cfg, "namesOnly": True}).encode()) if url.split("?")[0].endswith(CONFIG_KEY) else (404, {}, b"")
+        sp = SimpleNamespace(**{**vars(args), "set_pointer": True})
+        assert refused(lambda: publish_release(sp, tgt, s3=FakeS3(), node=node_ok, log=lambda _: None, get=live_off, runtimes=same_models)), \
+            "publish-release refuses a config that is behind the live one"
+        assert publish_release(SimpleNamespace(**{**vars(sp), "replace_live": True}), tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
+                               get=live_off, runtimes=same_models) == 0, "--replace-live lets it through"
         assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "min_version": None}), FakeS3()))
         assert refused(lambda: pr(args, FakeS3(), node=lambda a: {"ok": False, "reason": "x"})), "the runtime's check refuses"
         assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "set_pointer": True}), FakeS3(), runtimes=new_models)), "a new model needs --sessions"
@@ -2796,6 +2860,43 @@ def selftest_releases(refused) -> None:
             assert pointer_gate("https://cdn.example.org", ptr, get=off, runtimes=same_models, verify_live=lambda *a, **k: 1), "a new pointer that does not verify"
             assert pointer_gate("https://cdn.example.org", ptr, get=off, runtimes={"0.3.0": {"ortWeb": "1.30.0"}}, verify_live=lambda *a, **k: 0), "another ORT minor"
             assert pointer_gate("https://cdn.example.org", {**ptr, "id": "f" * 16, "path": f"vision/releases/{'f' * 16}/release.json"}, get=off, runtimes=same_models, verify_live=lambda *a, **k: 0), "no document"
+
+            # the publish --config gate against the live file (a copy behind it)
+            def live_is(doc, status=200):
+                return lambda url, **k: (status, {}, doc if isinstance(doc, bytes) else json.dumps(doc).encode())
+            base_cfg = {"namesOnly": False, "release": ptr, "localizedArt": {"fr": {"list": "a"}}}
+            lcg = lambda live, cfg: live_config_gate("https://cdn.example.org", cfg, get=live_is(live) if not callable(live) else live)
+            assert lcg(base_cfg, {**base_cfg, "namesOnly": True}) is None, "an emergency namesOnly from the live file"
+            assert lcg(base_cfg, {**base_cfg, "localizedArt": {"fr": {"list": "a"}, "ja": {"list": "b"}}}) is None, "a new language"
+            other = {**ptr, "id": "f" * 16}
+            assert "names release " + ptr["id"] in lcg({**base_cfg, "release": other}, base_cfg), "a copy behind the live pointer"
+            assert "both name release" in lcg({**base_cfg, "release": {**ptr, "sha256": "0" * 64}}, base_cfg), "same id, another block"
+            assert "names release none" in lcg(base_cfg, {k: v for k, v in base_cfg.items() if k != "release"}), "a copy without a pointer"
+            assert "drops the live localizedArt entry 'fr'" in lcg(base_cfg, {**base_cfg, "localizedArt": {}}), "a dropped language"
+            assert "changes the live localizedArt entry 'fr'" in lcg(base_cfg, {**base_cfg, "localizedArt": {"fr": {"list": "z"}}}), "a changed language"
+            assert lcg(live_is(b"", 404), base_cfg) is None, "no live file yet"
+            assert lcg(live_is(b"not json"), base_cfg) is None, "a live file that is not JSON"
+            assert "HTTP 503" in lcg(live_is(b"", 503), base_cfg), "the live file can't be read"
+            assert "turns off the live namesOnly" in lcg({**base_cfg, "namesOnly": True}, base_cfg), "an emergency namesOnly undone"
+            assert live_config_gate("https://cdn.example.org", {**base_cfg, "release": other}, get=live_is(base_cfg), check_release=False) is None, "publish-release sets the pointer itself"
+            assert "drops" in live_config_gate("https://cdn.example.org", {**base_cfg, "localizedArt": {}}, get=live_is(base_cfg), check_release=False), "publish-release keeps the live languages"
+
+            # main() runs the gate for publish --config, dry runs included, and --replace-live skips it
+            import contextlib, io, tempfile
+            calls: list = []
+            saved = {k: globals()[k] for k in ("target_from_env", "live_config_gate", "pointer_gate")}
+            try:
+                globals()["target_from_env"] = lambda *a, **k: Target("a", "k", "s", "b", "https://cdn.kenbunshoku.com")
+                globals()["live_config_gate"] = lambda *a, **k: (calls.append("live"), "planted")[1]
+                globals()["pointer_gate"] = lambda *a, **k: (calls.append("pointer"), "stop here")[1]
+                with tempfile.TemporaryDirectory() as td, contextlib.redirect_stderr(io.StringIO()):
+                    f = Path(td) / "config.json"
+                    f.write_bytes((Path(__file__).resolve().parent / "config.json").read_bytes())
+                    assert main(["publish", "--config", str(f), "--dry-run"]) == 3 and calls == ["live"], calls
+                    calls.clear()
+                    assert main(["publish", "--config", str(f), "--dry-run", "--replace-live"]) == 3 and calls == ["pointer"], calls
+            finally:
+                globals().update(saved)
 
 
 if __name__ == "__main__":

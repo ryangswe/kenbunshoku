@@ -8,12 +8,18 @@ depends on sits in accounts of its own, so a new maintainer can take it over.
 
 New sets reach installed copies (0.2.0 and later) through the settings file's release pointer
 ([cdn/SETTINGS.md](cdn/SETTINGS.md), "The release pointer"), with no store update. A set is added
-once it is on Bandai's official English card list, and only from that list: its images byte for
-byte (the SAMPLE overprint included), its English names, and nothing else. A printing the official
-English list does not show is not added, and cards revealed before the list are not added at all.
+from Bandai's official English card list: its images byte for byte (the SAMPLE overprint included),
+its English names, and nothing else. It may go out earlier, once the complete English set appears as
+Bandai's own sample pictures and names in a public card database. When Bandai's official list shows
+it, every picture and name is compared with the list. A correction (a picture that shows something
+else, or another name; differing bytes alone are not one) is a card update of its own that changes
+only those entries, which steps 2 and 3 don't allow on their own, so it needs the owner's approval.
+Partial reveals and fan translations are never used, and a printing that neither source shows is
+not added.
 
-1. **Official images.** Save the set's printings from the official English card list into the card
-   mirror, on the maintainer's machine. Images never go into this repository or any other.
+1. **Official images.** Save the set's printings from the official English card list, or from the
+   complete early copy for a set that goes out early, into the card mirror, on the maintainer's
+   machine. Images never go into this repository or any other.
 2. **Catalog.** Append the new printings to the live release's catalog: official ids, the official
    English name for a new card, the catalog's own name for a new printing of a card it has. Existing
    entries stay byte-identical; an entry whose art already matches a listed printing is not added
@@ -40,16 +46,22 @@ English list does not show is not added, and cards revealed before the list are 
    - its WebP copies, when `config.json`'s primary names a generation (`art/webp<N>/`): `cdn/opcdn.py
      publish-webp` with the same catalog and images and that `--generation`;
    - the index: `cdn/opcdn.py publish-geo --dir <packed folder> --expect-sha256 <manifest sha256>`;
-   - the release: `cdn/opcdn.py publish-release --release <folder> --min-version 0.2.0 --geometric
-     <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config cdn/config.json
+   - the release, with a fresh copy of the live settings file (`curl -s
+     https://cdn.kenbunshoku.com/config.json -o live.json`, outside the checkout, just before):
+     `cdn/opcdn.py publish-release --release <folder> --min-version 0.2.0 --geometric
+     <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config live.json
      --set-pointer`, tried with `--dry-run` first. It uploads the release folder, verifies it live, and
-     moves the pointer in `config.json` last. Commit the changed `cdn/config.json`.
+     moves the pointer in that file last. Main's `cdn/config.json` isn't changed: it catches up
+     with the live file in the next release pull request ([RELEASING.md](RELEASING.md)). Until then,
+     `npm run publish:settings` and `opcdn.py publish --config` refuse a copy whose release pointer
+     differs from the live one or that drops or changes a live language.
 
    Publishing needs the CDN account's token: it is the owner's step, or the maintainer's under a
    standing permission the owner gave for updates that add cards and nothing else, which applies
    once the owner has published the opening two pointer moves.
 8. **Confirm** after about an hour (`cdn/opcdn.py verify-release-live`; a hover on a new card).
-   Rolling back is publishing the previous `release` block, or removing it.
+   Rolling back is publishing the previous `release` block, or removing it, with `cdn/opcdn.py
+   publish --config <file> --replace-live`.
 9. **Pictures in other languages** (optional; the set's cards show English pictures without it):
    when the set is on Bandai's card list in that language, add its pictures with
    `cdn/opcdn.py publish-l10n` and publish the new `localizedArt` entry ([cdn/README.md](cdn/README.md),
