@@ -66,14 +66,16 @@ itself off where it is too slow.
   The release built into the extension covers Bandai's official English card list up to OP-17 and
   EB-04, with the starter decks up to ST-36 and the premium boosters PRB-01 and PRB-02. From version
   0.2.0, a new set reaches installed copies as an updated release from Kenbunshoku's CDN, without an
-  extension update, once it is on Bandai's official English card list and the update is published;
-  publishing an official list does not by itself update anything. Printings that are not on the
-  official English list are not included. Such an update adds the new cards and leaves the models
-  unchanged. The figures above were measured on the release built into the extension and are not
-  measured again for an update; the release an install runs may then be newer than the one this
-  page names. Before it is published, an update must instead pass a check fixed in advance, on our
-  development data: on our real development frames, none of the cards named right may be lost, and
-  on generated scenes only a small fixed number may change; and the new cards must be recognized
+  extension update, once the update is published. A set is added from Bandai's official English card
+  list, or earlier, once its complete English set appears as Bandai's own sample pictures in a
+  public card database; such an early set is compared with the official list when the list shows it,
+  and only what differs is corrected. Publishing a card list does not by itself update anything.
+  Printings that neither source shows are not included. Such an update adds the new cards and leaves
+  the models unchanged. The figures above were measured on the release built into the extension and
+  are not measured again for an update; the release an install runs may then be newer than the one
+  this page names. Before it is published, an update must instead pass a check fixed in advance, on
+  our development data: on our real development frames, none of the cards named right may be lost,
+  and on generated scenes only a small fixed number may change; and the new cards must be recognized
   about as well as other cards the models were not trained on.
   Future updates are not guaranteed (there is no fixed update schedule). Cards from sets not yet
   supported (for example pre-release reveals in deck builders and simulators) usually show nothing,

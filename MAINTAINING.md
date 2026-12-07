@@ -8,12 +8,15 @@ depends on sits in accounts of its own, so a new maintainer can take it over.
 
 New sets reach installed copies (0.2.0 and later) through the settings file's release pointer
 ([cdn/SETTINGS.md](cdn/SETTINGS.md), "The release pointer"), with no store update. A set is added
-once it is on Bandai's official English card list, and only from that list: its images byte for
-byte (the SAMPLE overprint included), its English names, and nothing else. A printing the official
-English list does not show is not added, and cards revealed before the list are not added at all.
+from Bandai's official English card list: its images byte for byte (the SAMPLE overprint included),
+its English names, and nothing else. It may go out earlier, once the complete English set appears as
+Bandai's own sample pictures and names in a public card database. When Bandai's official list shows
+it, every picture and name is compared with the list, and only what differs is corrected. Partial
+reveals and fan translations are never used, and a printing that neither source shows is not added.
 
-1. **Official images.** Save the set's printings from the official English card list into the card
-   mirror, on the maintainer's machine. Images never go into this repository or any other.
+1. **Official images.** Save the set's printings from the official English card list, or from the
+   complete early copy for a set that goes out early, into the card mirror, on the maintainer's
+   machine. Images never go into this repository or any other.
 2. **Catalog.** Append the new printings to the live release's catalog: official ids, the official
    English name for a new card, the catalog's own name for a new printing of a card it has. Existing
    entries stay byte-identical; an entry whose art already matches a listed printing is not added
@@ -43,7 +46,9 @@ English list does not show is not added, and cards revealed before the list are 
    - the release: `cdn/opcdn.py publish-release --release <folder> --min-version 0.2.0 --geometric
      <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config cdn/config.json
      --set-pointer`, tried with `--dry-run` first. It uploads the release folder, verifies it live, and
-     moves the pointer in `config.json` last. Commit the changed `cdn/config.json`.
+     moves the pointer in `config.json` last. The changed `cdn/config.json` isn't committed on its
+     own: main's copy catches up with the live file in the next version PR. Until then, `npm run
+     publish:settings` refuses to publish a copy whose release pointer differs from the live one.
 
    Publishing needs the CDN account's token: it is the owner's step, or the maintainer's under a
    standing permission the owner gave for updates that add cards and nothing else, which applies

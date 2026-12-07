@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error plain JavaScript build scripts
-import { changedFields, noticeRelease, releaseProblems } from "../scripts/publish-settings.mjs";
+import { changedFields, noticeRelease, releaseProblem, releaseProblems } from "../scripts/publish-settings.mjs";
 
 const config = JSON.parse(readFileSync(new URL("../cdn/config.json", import.meta.url), "utf-8")) as Record<string, unknown>;
 
@@ -23,6 +23,34 @@ describe("changedFields", () => {
 
   it("is empty for the same content", () => {
     expect(changedFields(config, JSON.parse(JSON.stringify(config)))).toEqual([]);
+  });
+});
+
+describe("releaseProblem", () => {
+  it("is null when both name the same release", () => {
+    expect(releaseProblem(config, JSON.parse(JSON.stringify(config)))).toBeNull();
+  });
+
+  it("is null when only other fields differ", () => {
+    const live = { ...config, update: { latest: "0.0.1", url: "https://github.com/ryangswe/kenbunshoku/releases/tag/v0.0.1" } };
+    expect(releaseProblem(live, config)).toBeNull();
+  });
+
+  it("names both releases when main's copy is behind the live pointer", () => {
+    const live = { ...config, release: { ...(config.release as object), id: "ffffffffffffffff" } };
+    const problem = releaseProblem(live, config);
+    expect(problem).toContain("names release " + (config.release as { id: string }).id);
+    expect(problem).toContain("the live settings file names ffffffffffffffff");
+  });
+
+  it("stops a copy that has no release block when the live file has one, and the reverse", () => {
+    const { release: _release, ...bare } = config;
+    expect(releaseProblem(config, bare)).toContain("names release none");
+    expect(releaseProblem(bare, config)).toContain("the live settings file names none");
+  });
+
+  it("does not compare with a live file that is not JSON", () => {
+    expect(releaseProblem(null, config)).toBeNull();
   });
 });
 
