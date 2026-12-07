@@ -1206,8 +1206,10 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
     older release, drop a language, or undo an emergency `namesOnly` or `geometric: false`. So the
     file's `release` block must equal the live one (not checked for publish-release, which sets it),
     every live `localizedArt` entry must be in it unchanged (new languages may be added), a live
-    `namesOnly: true` must stay on, and a live `geometric: false` must stay off. A rollback, or a
-    deliberate switch, passes --replace-live. No live file (HTTP 404) or one that is not JSON has
+    `namesOnly: true` must stay on, a live `geometric: false` must stay off, and a live primary on a
+    WebP generation must stay on that generation or a later one (an emergency `primary: null` or
+    `namesOnly: true` file still goes through). A rollback, or a deliberate switch, passes
+    --replace-live. No live file (HTTP 404) or one that is not JSON has
     nothing to keep, so it passes."""
     get = get or http_get
     status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
@@ -1239,6 +1241,12 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
         problems.append("it turns off the live namesOnly switch")
     if live.get("geometric") is False and cfg.get("geometric") is not False:
         problems.append("it turns the geometric stage back on, which the live file switches off (geometric: false)")
+    source = lambda c: c["primary"].get("template") if isinstance(c.get("primary"), dict) else None
+    live_gen, mine_gen = webp_generation_of(source(live), public_base), webp_generation_of(source(cfg), public_base)
+    emergency = cfg.get("namesOnly") is True or ("primary" in cfg and cfg["primary"] is None)
+    if live_gen is not None and not emergency and (mine_gen is None or mine_gen < live_gen):
+        problems.append(f"it switches the card pictures back from the WebP copies the live file uses "
+                        f"({webp_folder(live_gen)}) to {source(cfg) or 'another source'}")
     if not problems:
         return None
     return ("this config.json is behind the live one: " + "; ".join(problems) + ". Card updates change the live "
@@ -1926,7 +1934,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--geo-manifest-sha256", help="publish-release: the SHA-256 of that index's manifest")
     ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config first")
     ap.add_argument("--replace-live", action="store_true",
-                    help="publish/publish-release --config: allow a release block, language entries, namesOnly or geometric that differ from the live config.json's (a rollback, or a deliberate switch)")
+                    help="publish/publish-release --config: allow a release block, language entries, namesOnly, geometric or a WebP picture source that differ from the live config.json's (a rollback, or a deliberate switch)")
     ap.add_argument("--sessions", action="store_true", help="also start the ONNX Runtime sessions in Node (a new model)")
     ap.add_argument("--candidate", help="verify-release-live: a release id on the CDN, without a pointer")
     ap.add_argument("--config-url", help="verify-release-live: read the pointer from this config.json")
@@ -2899,6 +2907,19 @@ def selftest_releases(refused) -> None:
                 assert "geometric stage back on" in lcg({**base_cfg, "geometric": False}, back_on), back_on
             assert "geometric stage back on" in live_config_gate("https://cdn.example.org", {**base_cfg, "release": other}, get=live_is({**base_cfg, "geometric": False}), check_release=False), "publish-release keeps it off too"
             assert live_config_gate("https://cdn.example.org", {**base_cfg, "release": other}, get=live_is(base_cfg), check_release=False) is None, "publish-release sets the pointer itself"
+            webp1 = {"id": "cdn", "template": "https://cdn.example.org/art/webp1/{art}.webp"}
+            webp2 = {"id": "cdn", "template": "https://cdn.example.org/art/webp2/{art}.webp"}
+            originals = {"id": "cdn", "template": "https://cdn.example.org/art/{art}"}
+            on_webp = {**base_cfg, "primary": webp1}
+            assert lcg(base_cfg, on_webp) is None, "switching to WebP copies from the live file"
+            assert lcg(on_webp, on_webp) is None, "the live WebP primary kept"
+            assert lcg(on_webp, {**base_cfg, "primary": webp2}) is None, "a later generation"
+            assert "back from the WebP copies the live file uses (art/webp1/)" in lcg(on_webp, {**base_cfg, "primary": originals}), "back to the originals"
+            assert "back from the WebP copies" in lcg({**base_cfg, "primary": webp2}, on_webp), "an earlier generation"
+            assert "back from the WebP copies" in lcg(on_webp, {k: v for k, v in on_webp.items() if k != "primary"}), "a copy without a primary"
+            assert lcg(on_webp, {**base_cfg, "primary": None}) is None, "an emergency primary: null"
+            assert lcg(on_webp, {**base_cfg, "primary": originals, "namesOnly": True}) is None, "an emergency namesOnly"
+            assert "back from the WebP copies" in live_config_gate("https://cdn.example.org", {**base_cfg, "primary": originals, "release": other}, get=live_is(on_webp), check_release=False), "publish-release keeps the WebP copies too"
             assert "drops" in live_config_gate("https://cdn.example.org", {**base_cfg, "localizedArt": {}}, get=live_is(base_cfg), check_release=False), "publish-release keeps the live languages"
 
             # main() runs the gate for publish --config, dry runs included, and --replace-live skips it
