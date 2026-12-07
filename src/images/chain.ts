@@ -31,6 +31,10 @@ export interface LoaderDeps {
 
 export class ImageLoadError extends Error {}
 
+/** How every card picture is requested. The compute frame's prefetch (compute/prefetch.ts) makes
+ *  the same request, so that the tooltip's later one is answered from the browser's cache. */
+export const PICTURE_REQUEST: RequestInit = { credentials: "omit", referrerPolicy: "no-referrer", cache: "default" };
+
 /**
  * Load one picture: request, body and decode, all within the time limit. Resolves with the body
  * (to be shown from a blob: address), rejects with an `ImageLoadError` that says why.
@@ -48,7 +52,7 @@ export async function loadImage(url: string, deps: LoaderDeps): Promise<Blob> {
   const attempt = (async () => {
     let response: Response;
     try {
-      response = await deps.fetch(url, { signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer", cache: "default" });
+      response = await deps.fetch(url, { ...PICTURE_REQUEST, signal: controller.signal });
     } catch (error) {
       throw new ImageLoadError(`network error (${String(error)})`);
     }
@@ -103,6 +107,34 @@ export type Resolution =
   | { kind: "image"; blob: Blob; sourceId: string; url: string; attempts: Attempt[] }
   | { kind: "names"; reason: string; attempts: Attempt[] };
 
+/** The sources tried for a card, in order: the viewer's language's, the primary, the fallbacks. */
+function pictureSources(settings: Settings, localized: LocalizedPictures | null): ImageSource[] {
+  const sources = [...(settings.primary ? [settings.primary] : []), ...settings.fallbacks];
+  if (localized) sources.unshift(localized.source);
+  return sources;
+}
+
+/** A card not on the language's list cannot fill {sourceFile}: the source is skipped for it,
+ *  which never counts as a failure, so missing pictures never turn the language off. */
+function withLocalizedMap(maps: SourceFileMaps, localized: LocalizedPictures | null): SourceFileMaps {
+  return localized ? { ...maps, [localized.source.id]: localized.files } : maps;
+}
+
+/** The address `resolveCardImage` tries first for a card (before any source has failed), or null
+ *  with `namesOnly` on or when no source can be filled for it. With `stopAtUnmapped`, a source
+ *  that needs `{sourceFile}` from a map not given gives null instead of being skipped, because
+ *  whoever holds that map may try it first. */
+export function firstPictureUrl(card: CardRef, settings: Settings, maps: SourceFileMaps, localized: LocalizedPictures | null = null, stopAtUnmapped = false): string | null {
+  if (settings.namesOnly) return null;
+  const filled = withLocalizedMap(maps, localized);
+  for (const source of pictureSources(settings, localized)) {
+    if (stopAtUnmapped && source.template.includes("{sourceFile}") && !Object.hasOwn(filled, source.id)) return null;
+    const url = expandTemplate(source.template, card, source.id, filled);
+    if (url !== null) return url;
+  }
+  return null;
+}
+
 /** Resolve the picture for a card under the settings in effect. */
 export async function resolveCardImage(
   card: CardRef,
@@ -114,13 +146,8 @@ export async function resolveCardImage(
 ): Promise<Resolution> {
   const attempts: Attempt[] = [];
   if (settings.namesOnly) return { kind: "names", reason: "names only", attempts };
-  const sources = [...(settings.primary ? [settings.primary] : []), ...settings.fallbacks];
-  // A card not on the language's list cannot fill {sourceFile}: the source is skipped for it,
-  // which never counts as a failure, so missing pictures never turn the language off.
-  if (localized) {
-    sources.unshift(localized.source);
-    maps = { ...maps, [localized.source.id]: localized.files };
-  }
+  const sources = pictureSources(settings, localized);
+  maps = withLocalizedMap(maps, localized);
   for (const source of sources) {
     if (health.skipped(source)) {
       attempts.push({ sourceId: source.id, url: null, failure: "skipped after repeated failures" });

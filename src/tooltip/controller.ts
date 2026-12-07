@@ -19,7 +19,7 @@ import type { SourceFileMaps } from "../settings/templates.js";
 import { VIDEO_SITES } from "../constants.js";
 import { parseTooltipIn, tag, type TooltipOut, type TooltipSize } from "../shared/messages.js";
 import { allowedParentOrigin } from "../../vendor/cardvision-browser/host-settings.js";
-import type { CardFacts, CardTable } from "./card-data.js";
+import { type CardFacts, type CardTable, knownCard } from "./card-data.js";
 
 /** Pictures kept for cards shown in this page, oldest dropped first. */
 export const CACHE_LIMIT = 60;
@@ -78,12 +78,7 @@ export interface TooltipDeps {
 /** Pictures are cached by card id and art path. */
 const pictureKey = (card: CardFacts): string => `${card.id}|${card.art ?? ""}`;
 
-/** The card for an id, from the catalog only; null for an id the catalog does not have. */
-export function knownCard(table: CardTable, id: string): CardFacts | null {
-  if (!Object.hasOwn(table, id)) return null;
-  const row = table[id]!;
-  return { id, name: row[0], set: row[1], art: row[2], printed: row[3] ?? null };
-}
+export { knownCard };
 
 export class TooltipController {
   private settings: Settings | null = null;

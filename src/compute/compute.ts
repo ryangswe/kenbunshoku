@@ -40,6 +40,12 @@ import {
 import { createSettingsCore, type HostCompute, startHostCompute, type WorkerLike } from "../../vendor/cardvision-browser/host-compute.js";
 import type { FrameAnalysis } from "../../vendor/cardvision-browser/cardvision.js";
 import { createShownFacts } from "./facts.js";
+import { createPrefetcher } from "./prefetch.js";
+import { loadLocalizedPictures } from "../l10n/list.js";
+import { localizedChoice } from "../l10n/language.js";
+import { AUTOMATIC, CARD_LANGUAGE_KEY, readCardLanguage } from "../shared/card-language.js";
+import { type CardTable, knownCard } from "../tooltip/card-data.js";
+import { LAST_GOOD_KEY } from "../../vendor/cardvision-browser/host-settings.js";
 import { buildLoadRequest, type GeometricOption, type LoadRequest, stageForPage } from "./load-request.js";
 
 declare const __DEV__: boolean;
@@ -91,6 +97,18 @@ void (async () => {
     (message) => page.facts?.postMessage(message),
     () => host!.frame.release,
   );
+  // The picture prefetch (prefetch.ts) takes its cards from the release in effect, as the tooltip
+  // does. That is a remote release's own table, or else the bundled one (data/cards.json, a file
+  // inside the extension).
+  let bundledTable: CardTable | null = null;
+  const prefetch = createPrefetcher({
+    fetch: (...args) => fetch(...args),
+    cardFor: (cardId) => {
+      const release = host?.frame.release;
+      const table = release?.source === "remote" ? release.table : release?.source === "bundled" ? bundledTable : null;
+      return table ? knownCard(table, cardId) : null;
+    },
+  });
   host = await startHostCompute({
     config: productConfig(__DEV__),
     win: window,
@@ -174,26 +192,24 @@ void (async () => {
     observe: {
       // A remote release's card facts go to the tooltip frame before the card itself (facts.ts).
       onShown: (card, release) => shownFacts.onShown(card, release),
-      ...(__DEV__
-        ? {
-            onAnalysis: (analysis: FrameAnalysis) => {
-              // A reused repeat of a still picture (toolkit #89) is the previous analysis again:
-              // counting it would count the same faces twice.
-              if (analysis.reused) return;
-              const faces = analysis.boxes.filter((b) => b.face);
-              frames.push({
-                analyzeMs: analysis.timings.analyzeMs,
-                detectorMs: analysis.timings.detectorMs,
-                recognizeMs: analysis.timings.recognizeMs,
-                geometricMs: analysis.timings.geometricMs ?? null,
-                faces: faces.length,
-                verified: faces.filter((b) => b.face?.geometric).length,
-                changed: faces.filter((b) => b.face?.geometric && b.face.geometric.before.topId !== b.face.topId).length,
-              });
-              if (frames.length > 200) frames.shift();
-            },
-          }
-        : {}),
+      onAnalysis: (analysis: FrameAnalysis) => {
+        prefetch.onAnalysis(analysis);
+        if (!__DEV__) return;
+        // A reused repeat of a still picture (toolkit #89) is the previous analysis again:
+        // counting it would count the same faces twice.
+        if (analysis.reused) return;
+        const faces = analysis.boxes.filter((b) => b.face);
+        frames.push({
+          analyzeMs: analysis.timings.analyzeMs,
+          detectorMs: analysis.timings.detectorMs,
+          recognizeMs: analysis.timings.recognizeMs,
+          geometricMs: analysis.timings.geometricMs ?? null,
+          faces: faces.length,
+          verified: faces.filter((b) => b.face?.geometric).length,
+          changed: faces.filter((b) => b.face?.geometric && b.face.geometric.before.topId !== b.face.topId).length,
+        });
+        if (frames.length > 200) frames.shift();
+      },
     },
     // Dev builds only: a shorter idle unload, to check the unload quickly.
     ...(__IDLE_UNLOAD_MS__ !== null ? { devIdleUnloadMs: __IDLE_UNLOAD_MS__ } : {}),
@@ -201,6 +217,26 @@ void (async () => {
   // Not a page this build serves: nothing was read and nothing runs.
   if (!host) return;
   const frame = host.frame;
+  // The prefetch follows the settings and the card language, as the tooltip frame does. A newer
+  // sync wins over one still loading.
+  let pictureSync = 0;
+  const syncPictures = async (): Promise<void> => {
+    const mine = ++pictureSync;
+    const [effective, choice] = await Promise.all([settings.read(), readCardLanguage(chrome.storage.local).catch(() => AUTOMATIC)]);
+    const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
+    const pick = localizedChoice(effective.settings, languages, choice);
+    const pictures = pick ? await loadLocalizedPictures(pick.lang, pick.art, (...args) => fetch(...args)).catch(() => null) : null;
+    if (mine === pictureSync) prefetch.setPictures(effective.settings, pictures);
+  };
+  void fetch(chrome.runtime.getURL("data/cards.json"))
+    .then((r) => (r.ok ? (r.json() as Promise<CardTable>) : null))
+    .then((table) => (bundledTable = table))
+    .catch(() => undefined);
+  void syncPictures().catch(() => undefined);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (LAST_GOOD_KEY in changes || CARD_LANGUAGE_KEY in changes)) void syncPictures().catch(() => undefined);
+  });
+  window.addEventListener("languagechange", () => void syncPictures().catch(() => undefined));
   if (page.geometric) {
     // Ask the browser to keep the index's cache under storage pressure. Only a page can ask
     // (not the worker that fills the cache), so this frame does.
@@ -234,6 +270,7 @@ void (async () => {
         geometricBytes,
         geometricReason,
         frames,
+        prefetch: prefetch.stats(),
         loadedAt,
         helloAt,
       };
