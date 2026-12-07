@@ -11,8 +11,11 @@ New sets reach installed copies (0.2.0 and later) through the settings file's re
 from Bandai's official English card list: its images byte for byte (the SAMPLE overprint included),
 its English names, and nothing else. It may go out earlier, once the complete English set appears as
 Bandai's own sample pictures and names in a public card database. When Bandai's official list shows
-it, every picture and name is compared with the list, and only what differs is corrected. Partial
-reveals and fan translations are never used, and a printing that neither source shows is not added.
+it, every picture and name is compared with the list. A correction (a picture that shows something
+else, or another name; differing bytes alone are not one) is a card update of its own that changes
+only those entries, which steps 2 and 3 don't allow on their own, so it needs the owner's approval.
+Partial reveals and fan translations are never used, and a printing that neither source shows is
+not added.
 
 1. **Official images.** Save the set's printings from the official English card list, or from the
    complete early copy for a set that goes out early, into the card mirror, on the maintainer's
@@ -44,17 +47,19 @@ reveals and fan translations are never used, and a printing that neither source 
      publish-webp` with the same catalog and images and that `--generation`;
    - the index: `cdn/opcdn.py publish-geo --dir <packed folder> --expect-sha256 <manifest sha256>`;
    - the release: `cdn/opcdn.py publish-release --release <folder> --min-version 0.2.0 --geometric
-     <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config cdn/config.json
+     <geometric settings file> --geo-manifest-sha256 <manifest sha256> --config <live file copy>
      --set-pointer`, tried with `--dry-run` first. It uploads the release folder, verifies it live, and
-     moves the pointer in `config.json` last. The changed `cdn/config.json` isn't committed on its
-     own: main's copy catches up with the live file in the next version PR. Until then, `npm run
-     publish:settings` refuses to publish a copy whose release pointer differs from the live one.
+     moves the pointer in that file last. Keep the copy outside the checkout. Main's
+     `cdn/config.json` isn't changed: it catches up with the live file in the next release pull
+     request ([RELEASING.md](RELEASING.md)). Until then, `npm run publish:settings` and `opcdn.py
+     publish --config` refuse a copy whose release pointer or languages differ from the live ones.
 
    Publishing needs the CDN account's token: it is the owner's step, or the maintainer's under a
    standing permission the owner gave for updates that add cards and nothing else, which applies
    once the owner has published the opening two pointer moves.
 8. **Confirm** after about an hour (`cdn/opcdn.py verify-release-live`; a hover on a new card).
-   Rolling back is publishing the previous `release` block, or removing it.
+   Rolling back is publishing the previous `release` block, or removing it, with `cdn/opcdn.py
+   publish --config <file> --replace-live`.
 9. **Pictures in other languages** (optional; the set's cards show English pictures without it):
    when the set is on Bandai's card list in that language, add its pictures with
    `cdn/opcdn.py publish-l10n` and publish the new `localizedArt` entry ([cdn/README.md](cdn/README.md),

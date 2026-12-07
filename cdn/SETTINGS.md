@@ -302,7 +302,7 @@ one decides again.
 
 **Pickup.** A running browser picks a pointer move up within about 1 h 5 min (the hourly settings
 fetch plus this file's 5-minute cache), or at its next start. Rolling back is pointing back to an
-earlier release, or removing the field.
+earlier release, or removing the field (`opcdn.py publish --config <file> --replace-live`).
 
 ### The release folder on the CDN
 
@@ -323,7 +323,7 @@ compressed (the bank and catalog are most of a card-only update).
 ### Publishing a release
 
 `opcdn.py publish-release --release <folder named after its id> --min-version 0.2.0
-[--geometric F --geo-manifest-sha256 SHA] [--config cdn/config.json --set-pointer] [--sessions] [--dry-run]`:
+[--geometric F --geo-manifest-sha256 SHA] [--config <copy of the live config.json> --set-pointer] [--sessions] [--dry-run]`:
 
 1. **Seal:** the document parses, its id is the folder's name, every pinned file is a flat name
    present with its size and SHA-256, and `release-legal/` names this release (`NOTICE`'s first

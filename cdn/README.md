@@ -75,10 +75,10 @@ IMAGES=<the card mirror's image folder>    # the `art` paths are relative to it
 .venv/bin/python opcdn.py plan --offline --catalog $CATALOG --images $IMAGES
 
 # 2. Against the live bucket, upload nothing
-.venv/bin/python opcdn.py publish --env-file .env --catalog $CATALOG --images $IMAGES --config config.json --dry-run
+.venv/bin/python opcdn.py publish --env-file .env --catalog $CATALOG --images $IMAGES --dry-run
 
-# 3. Publish (images, index, then config.json)
-.venv/bin/python opcdn.py publish --env-file .env --catalog $CATALOG --images $IMAGES --config config.json
+# 3. Publish (images, then the index)
+.venv/bin/python opcdn.py publish --env-file .env --catalog $CATALOG --images $IMAGES
 
 # 4. Check what is served: config contract, headers, CORS, sampled images by sha256
 .venv/bin/python opcdn.py verify --env-file .env
@@ -87,9 +87,15 @@ IMAGES=<the card mirror's image folder>    # the `art` paths are relative to it
 - **A new set:** once the card mirror has added the images and the catalog, re-run steps 2–4.
   Only new or changed files are uploaded. Then the set's index and release (below); the whole
   routine is in [MAINTAINING.md](../MAINTAINING.md).
-- **Switching images off or over:** edit `config.json` (`namesOnly: true`, or `primary: null`
-  to fall back to the community server), then `publish --env-file .env --config config.json`
-  (config only) and `verify`. Installed extensions follow within about an hour.
+- **The settings file** goes out on its own, last. The very first one is `publish --env-file .env
+  --config config.json`. After that, start from the live file, because card updates change it on
+  the CDN and the repository's copy only catches up in the next release pull request:
+  `curl -s https://cdn.kenbunshoku.com/config.json -o live.json`, edit that, and publish it.
+  `publish --config` refuses a file whose `release` block or `localizedArt` entries differ from
+  the live file's (new languages may be added), unless `--replace-live` is given.
+- **Switching images off or over:** in a copy of the live file, set `namesOnly: true`, or
+  `primary: null` to fall back to the community server, then `publish --env-file .env --config
+  live.json` (config only) and `verify`. Installed extensions follow within about an hour.
 - **A replaced image** (e.g. a better scan) reaches viewers within a day; purge its URL in the
   Cloudflare dashboard (Caching → Configuration → Custom Purge) to make it immediate.
 - **Exit codes:** 0 ok; 1 failed uploads or verify failures; 3 refused by a guard (nothing
@@ -199,6 +205,8 @@ its art and its index, and the pointer moves last:
 - `--sessions` also starts both ONNX Runtime sessions in Node; it is required when the models
   differ from what installs run.
 - `publish --config` refuses a `release` that does not verify live, so a rollback is checked too.
+  A rollback passes `--replace-live`, because its `release` block differs from the live one on
+  purpose.
 
 ## Card pictures in other languages (`l10n/`)
 
@@ -217,8 +225,9 @@ and keeps its English picture.
 ```
 
 It uploads the pictures, checks each one, and uploads the list last as `list.<16 hex>.json`; it
-never overwrites a file with other bytes. It prints the `localizedArt` entry: put it in
-`config.json` and publish that (`publish --config`, which refuses a list that is not live). Then:
+never overwrites a file with other bytes. It prints the `localizedArt` entry: put it in a copy of
+the live `config.json` and publish that (`publish --config`, which refuses a list that is not live).
+Then:
 
 ```bash
 .venv/bin/python opcdn.py verify-l10n --env-file .env --lang fr

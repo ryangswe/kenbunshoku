@@ -12,8 +12,8 @@
 //      exists and has its zip, so zip installs are never pointed at a page with no download;
 //   3. compares the live settings file (settingsUrl in kenbunshoku.config.json) with
 //      cdn/config.json, says which fields change, and stops when they are already the same, or
-//      when the two name different releases (card updates move the release pointer on the CDN
-//      only, so main's copy can be behind; it catches up in the next version PR);
+//      when the two differ in their release block (card updates move the release pointer on the
+//      CDN only, so main's copy can be behind; it catches up in the next release pull request);
 //   4. runs `opcdn.py publish --dry-run` (it reads the live bucket and uploads nothing), asks
 //      before publishing, then runs `opcdn.py publish` and `opcdn.py verify`;
 //   5. reads the live file again and checks that it is cdn/config.json, byte for byte.
@@ -30,27 +30,32 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CONFIG = join(root, "cdn", "config.json");
 
-/** The top-level fields whose values differ between two settings files, sorted. */
 /**
  * Why cdn/config.json must not be published over the live file because of its release pointer, or
- * null. Card updates move the pointer on the CDN and main's copy catches up in the next version PR
- * (owner, 2026-12-07), so a copy whose `release` block differs from the live one is behind, and
- * publishing it would move installs to another release. Rollbacks publish a release block on
- * purpose with `cdn/opcdn.py publish --config`, not with this script. A live file that is not JSON
- * (live null) is replaced, so it is not compared.
+ * null. Card updates move the pointer on the CDN and main's copy catches up in the next release pull
+ * request (owner, 2026-12-07), so a copy whose `release` block differs from the live one is behind,
+ * and publishing it would move installs to another release. (`opcdn.py publish --config` refuses
+ * the same, and a dropped or changed language too; rollbacks pass it `--replace-live`.) A live file
+ * that is not JSON (live null) is replaced, so it is not compared.
  */
 export function releaseProblem(live, local) {
   if (live === null || live === undefined) return null;
   if (JSON.stringify(live.release) === JSON.stringify(local?.release)) return null;
   const name = (r) => (r && typeof r === "object" && typeof r.id === "string" ? r.id : "none");
+  const mine = name(local?.release);
+  const theirs = name(live.release);
+  const what =
+    mine === theirs
+      ? `cdn/config.json's release block differs from the live one (both name release ${mine})`
+      : `cdn/config.json names release ${mine}, but the live settings file names ${theirs}`;
   return (
-    `cdn/config.json names release ${name(local?.release)}, but the live settings file names ` +
-    `${name(live.release)}. Card updates move the release pointer on the CDN only, so this copy is ` +
-    "behind. Copy the live file's release block into cdn/config.json in a pull request first (the " +
-    "next version PR does this), then run this again"
+    `${what}. Card updates change the live settings file on the CDN only, so this copy is behind. ` +
+    "Bring cdn/config.json up to the live file (everything but the update notice) in a pull request " +
+    "first, as the release pull request does, then run this again"
   );
 }
 
+/** The top-level fields whose values differ between two settings files, sorted. */
 export function changedFields(live, local) {
   const keys = new Set([...Object.keys(live ?? {}), ...Object.keys(local ?? {})]);
   return [...keys].filter((k) => JSON.stringify(live?.[k]) !== JSON.stringify(local?.[k])).sort();

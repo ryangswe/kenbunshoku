@@ -43,6 +43,11 @@ describe("releaseProblem", () => {
     expect(problem).toContain("the live settings file names ffffffffffffffff");
   });
 
+  it("says a different release block when both name the same release", () => {
+    const live = { ...config, release: { ...(config.release as object), sha256: "0".repeat(64) } };
+    expect(releaseProblem(live, config)).toContain("differs from the live one (both name release");
+  });
+
   it("stops a copy that has no release block when the live file has one, and the reverse", () => {
     const { release: _release, ...bare } = config;
     expect(releaseProblem(config, bare)).toContain("names release none");
