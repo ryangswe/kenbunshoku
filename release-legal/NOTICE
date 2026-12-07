@@ -27,7 +27,8 @@ What the models are
 
 Both models were trained by the open-source cardvision project
 (https://github.com/ryangswe/riftsight-vision) on labels made on frames of
-public videos, plus synthetic composites made from official card art. No card art, video frame or label is included here.
+public videos, plus synthetic composites made from official card art. No card
+art, video frame or label is included here.
 PROVENANCE.md says more.
 
 ------------------------------------------------------------------------------
