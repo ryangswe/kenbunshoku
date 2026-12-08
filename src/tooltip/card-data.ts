@@ -15,7 +15,15 @@ export interface CardFacts {
 }
 
 /** The table the build writes to data/cards.json, by the toolkit's rule (vendored remote-release.js). */
-export type { CardTable } from "../../vendor/cardvision-browser/remote-release.js";
+import type { CardTable } from "../../vendor/cardvision-browser/remote-release.js";
+export type { CardTable };
+
+/** The card for an id, from the catalog only; null for an id the catalog does not have. */
+export function knownCard(table: CardTable, id: string): CardFacts | null {
+  if (!Object.hasOwn(table, id)) return null;
+  const row = table[id]!;
+  return { id, name: row[0], set: row[1], art: row[2], printed: row[3] ?? null };
+}
 
 /** Check the shape of a `{sourceFile}` map; anything else is treated as no map. */
 export function parseSourceFileMaps(raw: unknown): SourceFileMaps {

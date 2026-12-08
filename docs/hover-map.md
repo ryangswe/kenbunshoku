@@ -106,12 +106,13 @@ flowchart TD
   POP -->|"switch, card size, keep card, card language"| ST
   ST -->|"switch, keep card"| HC
   ST -->|"card size"| CS
-  ST -->|"keep card, settings, read at start"| CF
+  ST -->|"keep card, settings, read at start; settings and card language, followed"| CF
   ST -->|"settings, card language"| TF
   POP -->|"settings refresh"| BG
   TF -->|"settings refresh"| BG
   BG -->|"settings file"| ST
   TF -->|"picture requests"| IMG
+  CF -->|"pictures asked for ahead of time, same requests"| IMG
 ```
 
 | Element | Anchors | Spec |
@@ -128,6 +129,7 @@ flowchart TD
 | The popup reads the switches as the host does | `src/popup/view.ts#NO_CHANGES` | S-H1, S-H2 |
 | Background and the settings file | `src/background/index.ts`, `src/settings/core.ts#settingsCore` | |
 | Picture requests | `src/images/chain.ts#resolveCardImage`, `src/images/chain.ts#loadImage` | |
+| Pictures asked for ahead of time (the compute frame, for the cards it recognizes; the tooltip's request is then answered from the browser's cache) | `src/compute/prefetch.ts#createPrefetcher`, `src/compute/prefetch.ts#Prefetcher`, `src/images/chain.ts#firstPictureUrl`, `src/images/chain.ts#PICTURE_REQUEST`, `src/constants.ts#PREFETCH_PAGE_LIMIT` | |
 
 ### 1b. Who owns which frame
 
@@ -386,7 +388,7 @@ flowchart TD
 | --- | --- | --- |
 | Only the page that embeds it | `src/tooltip/controller.ts#connectTooltipFrame`, `src/shared/messages.ts#parseTooltipIn` | S-B9 |
 | Show and clear | `src/tooltip/controller.ts#TooltipController.show`, `src/tooltip/controller.ts#TooltipController.clear` | |
-| Which facts | `src/tooltip/controller.ts#TooltipController.lookup`, `src/tooltip/controller.ts#knownCard`, `src/tooltip/controller.ts#TooltipController.addFacts`, `src/tooltip/controller.ts#FACTS_WAIT_MS` | |
+| Which facts | `src/tooltip/controller.ts#TooltipController.lookup`, `src/tooltip/card-data.ts#knownCard`, `src/tooltip/controller.ts#TooltipController.addFacts`, `src/tooltip/controller.ts#FACTS_WAIT_MS` | |
 | The bundled table | `src/tooltip/card-data.ts#parseSourceFileMaps`, `src/tooltip/card-data.ts#CardFacts` | |
 | The pill | `src/tooltip/controller.ts#TooltipController.showPill` | |
 | The picture's sources in order | `src/tooltip/controller.ts#TooltipController.resolve`, `src/images/chain.ts#resolveCardImage`, `src/images/chain.ts#SourceHealth`, `src/images/chain.ts#loadImage` | |
@@ -519,6 +521,7 @@ notice.
 - `src/compute/compute.ts`
 - `src/compute/facts.ts`
 - `src/compute/load-request.ts`
+- `src/compute/prefetch.ts`
 - `src/content/card-size-sync.ts`
 - `src/content/geometry.ts`
 - `src/content/index.ts`

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { PREFETCH_PAGE_LIMIT } from "../src/constants.js";
 import { STANDARD_PRESET } from "../vendor/cardvision-browser/host-compute.js";
 import { SETTINGS_REFRESH_MS } from "../vendor/cardvision-browser/host-settings.js";
 import { MAX_REST_MS, POINTER_GRACE_MS, READING_LINGER_MS } from "../vendor/cardvision-browser/page-capture.js";
@@ -45,5 +46,10 @@ describe("PRIVACY.md's times match the code", () => {
   it("checks the settings file at most once an hour", () => {
     expect(SETTINGS_REFRESH_MS).toBe(60 * 60 * 1000);
     expect(privacy).toContain("checked at most once an hour");
+  });
+
+  it("asks for at most 150 pictures ahead of time each time the hidden frame is made (the prefetch limit)", () => {
+    expect(PREFETCH_PAGE_LIMIT).toBe(150);
+    expect(privacy).toContain(`At most ${PREFETCH_PAGE_LIMIT} pictures are asked for ahead of time each time Kenbunshoku's hidden frame for a video is made.`);
   });
 });

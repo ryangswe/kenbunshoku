@@ -44,6 +44,13 @@ export const IMAGE_TIMEOUT_MS = 5_000;
 /** A source that failed this many times in a row is skipped until fresh settings are read. */
 export const SOURCE_FAILURE_LIMIT = 3;
 
+/** The picture prefetch (compute/prefetch.ts) asks for at most this many pictures each time a
+ *  compute frame is made, two at a time. It stops after this many failures in a row, until
+ *  fresh settings are read. */
+export const PREFETCH_PAGE_LIMIT = 150;
+export const PREFETCH_CONCURRENCY = 2;
+export const PREFETCH_FAILURE_LIMIT = 3;
+
 /**
  * The runtime's geometric stage (extra accuracy, WebGPU only), or null when the config turns it
  * off. Its settings file is copied into the built extension at GEOMETRIC_SETTINGS_PATH; it names
