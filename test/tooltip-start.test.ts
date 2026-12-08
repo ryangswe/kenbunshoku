@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Settings } from "../src/settings/schema.js";
 import { AUTOMATIC } from "../src/shared/card-language.js";
-import { readStartInputs, type StartReads } from "../src/tooltip/start.js";
+import { readStartInputs, settingsReader, type StartReads } from "../src/tooltip/start.js";
 
 const live: Settings = {
   schemaVersion: 1, updatedAt: "2026-12-08T00:00:00Z", namesOnly: true, primary: null, fallbacks: [], update: null, geometric: true,
@@ -72,5 +72,87 @@ describe("readStartInputs", () => {
       },
     });
     expect((await readStartInputs(r)).settings).toBeNull();
+  });
+});
+
+describe("settingsReader", () => {
+  const other: Settings = { ...live, namesOnly: false };
+
+  /** A reader whose reads wait until the test settles them; records what it applied and reported. */
+  function harness() {
+    const pending: Array<{ resolve(s: Settings): void; reject(e: Error): void }> = [];
+    const applied: Settings[] = [];
+    const reported: unknown[] = [];
+    const reader = settingsReader({
+      read: () => new Promise((resolve, reject) => pending.push({ resolve: (s) => resolve({ settings: s }), reject })),
+      apply: (s) => applied.push(s),
+      report: (e) => reported.push(e),
+    });
+    return { reader, pending, applied, reported };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it("applies a read that succeeds, and is pending only until it settles", async () => {
+    const h = harness();
+    expect(h.reader.pending).toBe(false);
+    h.reader.readAgain();
+    expect(h.reader.pending).toBe(true);
+    h.pending[0]!.resolve(live);
+    await settle();
+    expect(h.applied).toEqual([live]);
+    expect(h.reader.pending).toBe(false);
+  });
+
+  it("keeps an older read's result when a newer read fails", async () => {
+    const h = harness();
+    h.reader.readAgain();
+    h.reader.readAgain();
+    h.pending[1]!.reject(new Error("storage is gone"));
+    await settle();
+    expect(h.reader.pending).toBe(false);
+    h.pending[0]!.resolve(live);
+    await settle();
+    expect(h.applied).toEqual([live]);
+    expect(h.reported).toHaveLength(1);
+    expect(h.reader.pending).toBe(false);
+  });
+
+  it("never lets an older read replace a newer one already applied", async () => {
+    const h = harness();
+    h.reader.readAgain();
+    h.reader.readAgain();
+    h.pending[1]!.resolve(other);
+    await settle();
+    h.pending[0]!.resolve(live);
+    await settle();
+    expect(h.applied).toEqual([other]);
+    expect(h.reader.pending).toBe(false);
+  });
+
+  it("reports a read that fails, applies nothing, and is not pending afterwards", async () => {
+    const h = harness();
+    h.reader.readAgain();
+    h.pending[0]!.reject(new Error("storage is gone"));
+    await settle();
+    expect(h.applied).toEqual([]);
+    expect(h.reported).toHaveLength(1);
+    expect(h.reader.pending).toBe(false);
+  });
+
+  it("treats a read that throws before returning a promise as a failed read", async () => {
+    const reported: unknown[] = [];
+    const reader = settingsReader({
+      read: () => {
+        throw new Error("thrown at once");
+      },
+      apply: () => {
+        throw new Error("nothing should be applied");
+      },
+      report: (e) => reported.push(e),
+    });
+    reader.readAgain();
+    await settle();
+    expect(reported).toHaveLength(1);
+    expect(reader.pending).toBe(false);
   });
 });

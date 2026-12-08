@@ -5,9 +5,10 @@
 //
 //   - A card table or source-file map that cannot be read gives none (null), as a missing file does.
 //   - Settings that cannot be read give null, never the built-in default. The controller shows card
-//     names alone until a later read succeeds (tooltip.ts reads them again on each card shown while
-//     they are null, and whenever a new copy is stored). The built-in default has pictures on, so
-//     falling back to it would ignore the live file's `namesOnly: true` or `primary: null`.
+//     names alone until a later read succeeds. tooltip.ts reads them again whenever a new copy is
+//     stored, and on a card shown while they are null and no read is pending. The built-in default
+//     has pictures on, so falling back to it would ignore the live file's `namesOnly: true` or
+//     `primary: null`.
 //   - A card language that cannot be read gives Automatic.
 
 import type { Settings } from "../settings/schema.js";
@@ -51,4 +52,53 @@ export async function readStartInputs(reads: StartReads): Promise<StartInputs> {
     safely("the card language", reads.language, AUTOMATIC),
   ]);
   return { cards, files, settings: effective?.settings ?? null, language };
+}
+
+export interface SettingsReader {
+  /** Read the stored settings again. */
+  readAgain(): void;
+  /** Whether a read has started and not settled yet. */
+  readonly pending: boolean;
+}
+
+/** Reads the settings again after start-up. A read's result is used unless a later read's result
+ *  has already been used, so an older read that succeeds is not lost when a newer one fails. A read
+ *  that fails keeps the settings in use and is reported. */
+export function settingsReader(deps: {
+  read(): Promise<{ settings: Settings }>;
+  apply(settings: Settings): void;
+  report(error: unknown): void;
+}): SettingsReader {
+  let started = 0;
+  let applied = 0;
+  let settledUpTo = 0;
+  return {
+    readAgain(): void {
+      const n = ++started;
+      const settle = (): void => {
+        settledUpTo = Math.max(settledUpTo, n);
+      };
+      let read: Promise<{ settings: Settings }>;
+      try {
+        read = deps.read();
+      } catch (error) {
+        read = Promise.reject(error);
+      }
+      void read.then(
+        (e) => {
+          settle();
+          if (n < applied) return;
+          applied = n;
+          deps.apply(e.settings);
+        },
+        (error: unknown) => {
+          settle();
+          deps.report(error);
+        },
+      );
+    },
+    get pending(): boolean {
+      return settledUpTo < started;
+    },
+  };
 }

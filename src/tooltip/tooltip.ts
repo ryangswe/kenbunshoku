@@ -15,7 +15,7 @@ import { type CardTable, parseSourceFileMaps } from "./card-data.js";
 import { connectTooltipFrame, TooltipController } from "./controller.js";
 import { frameHasShape, type ShapeWindow } from "./frame-shape.js";
 import { LocalizedSync } from "./localized-sync.js";
-import { readStartInputs } from "./start.js";
+import { readStartInputs, settingsReader } from "./start.js";
 import { FACTS_CHANNEL, parseCardFacts, type TooltipOut } from "../shared/messages.js";
 
 declare const __DEV__: boolean;
@@ -52,23 +52,21 @@ void (async () => {
     report: (what, error) => console.error(`Kenbunshoku tooltip: ${what} could not be read; going on without it.`, error),
   });
   // The settings in use. While they are null, cards show their names alone and no localized
-  // pictures are loaded, and every card shown reads the settings again.
+  // pictures are loaded, and a card shown reads the settings again when no read is pending. A
+  // storage read that never settled would stop those reads until the next stored copy (an hour or
+  // more away); chrome.storage.local answers or fails, so that is accepted.
   let settingsNow: Settings | null = firstSettings;
-  let reads = 0;
-  // Read the stored settings again. Only the latest read is used, and a read that fails keeps the
-  // settings in use until the next one.
-  function readAgain(): void {
-    const n = ++reads;
-    void settings.read().then(
-      (e) => {
-        if (n !== reads) return;
-        settingsNow = e.settings;
-        controller.setSettings(e.settings);
-        localized.sync(e.settings);
-      },
-      (error: unknown) => console.error("Kenbunshoku tooltip: the settings could not be read again; keeping the ones in use.", error),
-    );
-  }
+  // The reader that reads the stored settings again (start.ts). Its reads start from a card shown
+  // or from the storage listener, so the controller and the localized pictures below exist by then.
+  const reader = settingsReader({
+    read: () => settings.read(),
+    apply: (next) => {
+      settingsNow = next;
+      controller.setSettings(next);
+      localized.sync(next);
+    },
+    report: (error) => console.error("Kenbunshoku tooltip: the settings could not be read again; keeping the ones in use.", error),
+  });
   const controller = new TooltipController({
     elements: { root: $("card"), art: $("art"), img: $<HTMLImageElement>("img"), placeholder: $("placeholder"), pill: $("pill") },
     table: (cards ?? {}) as CardTable,
@@ -81,7 +79,7 @@ void (async () => {
       return size;
     },
     requestRefresh: () => {
-      if (!settingsNow) readAgain();
+      if (!settingsNow && !reader.pending) reader.readAgain();
       void chrome.runtime.sendMessage({ kind: "settings:refresh" }).catch(() => undefined);
     },
     requestFacts: (releaseId, cardId) => factsChannel.postMessage({ want: true, releaseId, cardId }),
@@ -114,7 +112,7 @@ void (async () => {
     if (area !== "local") return;
     if (CARD_LANGUAGE_KEY in changes) localized.cardLanguage = parseCardLanguage((changes[CARD_LANGUAGE_KEY] as { newValue?: unknown } | undefined)?.newValue);
     if (LAST_GOOD_KEY in changes) {
-      readAgain();
+      reader.readAgain();
     } else if (CARD_LANGUAGE_KEY in changes && settingsNow) {
       localized.sync(settingsNow);
     }
