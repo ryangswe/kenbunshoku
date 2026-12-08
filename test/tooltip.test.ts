@@ -163,6 +163,21 @@ describe("TooltipController", () => {
     expect(sizes.at(-1)?.shape).toBe("pill");
   });
 
+  it("shows the name in a pill, and requests no picture, before any settings are set (settings that cannot be read)", async () => {
+    controller = build();
+    controller.show("OP01-001");
+    await tick();
+    expect(loads).toEqual([]);
+    expect(elements.art.hidden).toBe(true);
+    expect(elements.pill.hidden).toBe(false);
+    expect(elements.pill.textContent).toBe("Roronoa Zoro");
+    expect(refreshes).toBe(1);
+    controller.setSettings(defaultSettings());
+    await tick();
+    expect(loads).toEqual(["https://art.example/art/OP01-001.jpg"]);
+    expect(elements.art.hidden).toBe(false);
+  });
+
   it("shows the name in a pill with no image source at all (a fork with no image hosts)", async () => {
     controller.setSettings({ ...defaultSettings(), primary: null, fallbacks: [] });
     controller.show("OP01-001");
