@@ -86,6 +86,7 @@ flowchart TD
     POP -- "refresh request" --> BG
     BG -- "config.json: install, update,<br/>browser start, then at most hourly" --> CDN
     TT -- "card picture,<br/>when not loaded yet" --> CDN
+    HS -- "pictures of recognized cards,<br/>ahead of time; card list" --> CDN
     TT -. "card picture,<br/>when the CDN fails" .-> OPT
     GEO -. "card-feature index:<br/>at the first pointer, WebGPU,<br/>then cached" .-> CDN
 ```
@@ -120,7 +121,11 @@ the rest is the base pipeline. An arrow into `cdn.kenbunshoku.com` or
   vendored runtime on the release bundled in the extension, or on a newer release the settings
   file names (the toolkit's remote-release module, vendored): the frame downloads that release's files once, checks each against
   its SHA-256, reuses the bundled files that are the same, and falls back to the bundled release on
-  any problem. Frames, pictures and results never go to the network. The worker also downloads the
+  any problem. Frames and pictures of the video never go to the network. The frame does ask the
+  card server for the pictures of the cards it recognizes, ahead of time, so their ids reach the
+  server as picture addresses; the tooltip then finds those pictures in the browser's cache. It
+  asks for at most 150 each time it is made, and also downloads the card list of your card
+  language when the settings offer pictures in it. The worker also downloads the
   card-feature index of the optional geometric stage, once the release has loaded and the viewer
   has first pointed at the picture (`geometricLoad: "pointer"`, also after an idle unload), and
   keeps it in Cache Storage; a newer release names its own index. With a newer release, the frame also sends

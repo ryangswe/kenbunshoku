@@ -7,7 +7,10 @@ which has the full notes and the download. Versions before 0.5.0 are described o
 
 ## Unreleased
 
-Nothing yet.
+- Card pictures show sooner. While you point at a video, Kenbunshoku asks for the pictures of the
+  cards it recognizes there, so a card's picture is usually ready by the time the pointer reaches
+  it. It asks for at most 150 pictures ahead of time each time its hidden frame for a video is
+  made. PRIVACY.md says so.
 
 ## 0.7.1 (2026-11-17)
 
