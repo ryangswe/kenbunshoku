@@ -9,11 +9,13 @@ import { loadImage } from "../images/chain.js";
 import { loadLocalizedPictures } from "../l10n/list.js";
 import { settingsCore } from "../settings/core.js";
 import { LAST_GOOD_KEY } from "../../vendor/cardvision-browser/host-settings.js";
-import { AUTOMATIC, CARD_LANGUAGE_KEY, parseCardLanguage, readCardLanguage } from "../shared/card-language.js";
+import { CARD_LANGUAGE_KEY, parseCardLanguage, readCardLanguage } from "../shared/card-language.js";
+import type { Settings } from "../settings/schema.js";
 import { type CardTable, parseSourceFileMaps } from "./card-data.js";
 import { connectTooltipFrame, TooltipController } from "./controller.js";
 import { frameHasShape, type ShapeWindow } from "./frame-shape.js";
 import { LocalizedSync } from "./localized-sync.js";
+import { readStartInputs } from "./start.js";
 import { FACTS_CHANNEL, parseCardFacts, type TooltipOut } from "../shared/messages.js";
 
 declare const __DEV__: boolean;
@@ -41,12 +43,32 @@ void (async () => {
   const framed = window.parent !== window;
   const parentOrigin = location.ancestorOrigins?.[0] ?? null;
   const factsChannel = new BroadcastChannel(FACTS_CHANNEL);
-  const [cards, files, effective, language] = await Promise.all([
-    fetchJson("data/cards.json"),
-    fetchJson("data/source-files.json"),
-    settings.read(),
-    readCardLanguage(chrome.storage.local).catch(() => AUTOMATIC),
-  ]);
+  // Each read that fails gives its safe value (start.ts): settings that cannot be read show names alone.
+  const { cards, files, settings: firstSettings, language } = await readStartInputs({
+    cards: () => fetchJson("data/cards.json"),
+    files: () => fetchJson("data/source-files.json"),
+    settings: () => settings.read(),
+    language: () => readCardLanguage(chrome.storage.local),
+    report: (what, error) => console.error(`Kenbunshoku tooltip: ${what} could not be read; going on without it.`, error),
+  });
+  // The settings in use. While they are null, cards show their names alone and no localized
+  // pictures are loaded, and every card shown reads the settings again.
+  let settingsNow: Settings | null = firstSettings;
+  let reads = 0;
+  // Read the stored settings again. Only the latest read is used, and a read that fails keeps the
+  // settings in use until the next one.
+  function readAgain(): void {
+    const n = ++reads;
+    void settings.read().then(
+      (e) => {
+        if (n !== reads) return;
+        settingsNow = e.settings;
+        controller.setSettings(e.settings);
+        localized.sync(e.settings);
+      },
+      (error: unknown) => console.error("Kenbunshoku tooltip: the settings could not be read again; keeping the ones in use.", error),
+    );
+  }
   const controller = new TooltipController({
     elements: { root: $("card"), art: $("art"), img: $<HTMLImageElement>("img"), placeholder: $("placeholder"), pill: $("pill") },
     table: (cards ?? {}) as CardTable,
@@ -58,14 +80,17 @@ void (async () => {
       bitmap.close();
       return size;
     },
-    requestRefresh: () => void chrome.runtime.sendMessage({ kind: "settings:refresh" }).catch(() => undefined),
+    requestRefresh: () => {
+      if (!settingsNow) readAgain();
+      void chrome.runtime.sendMessage({ kind: "settings:refresh" }).catch(() => undefined);
+    },
     requestFacts: (releaseId, cardId) => factsChannel.postMessage({ want: true, releaseId, cardId }),
     createObjectURL: (blob) => URL.createObjectURL(blob),
     revokeObjectURL: (url) => URL.revokeObjectURL(url),
     onSize: (size) => post?.({ kind: "size", ...size }),
     frameFits: (size) => frameHasShape(size, window as unknown as ShapeWindow),
   });
-  controller.setSettings(effective.settings);
+  if (firstSettings) controller.setSettings(firstSettings);
   // Pictures in the popup's card language, or on Automatic the browser's (localized-sync.ts).
   const localized = new LocalizedSync(
     {
@@ -75,7 +100,7 @@ void (async () => {
     },
     language,
   );
-  localized.sync(effective.settings);
+  if (firstSettings) localized.sync(firstSettings);
   // Facts of a remote release's cards come from a compute frame over this channel, never through
   // the page (the page can post `card` messages to this frame, not here).
   factsChannel.onmessage = (event: MessageEvent) => {
@@ -85,22 +110,19 @@ void (async () => {
   post = connectTooltipFrame({ win: window, framed, parentOrigin, dev: __DEV__ }, controller);
   if (!post) return;
   const send = post;
-  let settingsNow = effective.settings;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (CARD_LANGUAGE_KEY in changes) localized.cardLanguage = parseCardLanguage((changes[CARD_LANGUAGE_KEY] as { newValue?: unknown } | undefined)?.newValue);
     if (LAST_GOOD_KEY in changes) {
-      void settings.read().then((e) => {
-        settingsNow = e.settings;
-        controller.setSettings(e.settings);
-        localized.sync(e.settings);
-      });
-    } else if (CARD_LANGUAGE_KEY in changes) {
+      readAgain();
+    } else if (CARD_LANGUAGE_KEY in changes && settingsNow) {
       localized.sync(settingsNow);
     }
   });
   // The browser's language changed: on Automatic, the pictures follow it.
-  window.addEventListener("languagechange", () => localized.sync(settingsNow));
+  window.addEventListener("languagechange", () => {
+    if (settingsNow) localized.sync(settingsNow);
+  });
   // The pill's size follows its text's layout (fonts can arrive late).
   const pill = $("pill");
   new ResizeObserver(() => {
@@ -113,4 +135,4 @@ void (async () => {
   // The background fetches the settings file when it is due (at most once an hour).
   void chrome.runtime.sendMessage({ kind: "settings:refresh" }).catch(() => undefined);
   send({ kind: "ready" });
-})();
+})().catch((error: unknown) => console.error("Kenbunshoku tooltip: the frame could not start.", error));

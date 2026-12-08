@@ -123,7 +123,7 @@ flowchart TD
 | Tooltip adapter | `src/content/tooltip-view.ts#TooltipView` | S-B9 |
 | Content script to tooltip frame | `src/shared/messages.ts#TooltipIn`, `src/shared/messages.ts#TooltipOut`, `src/shared/messages.ts#TooltipSize`, `src/shared/messages.ts#tag`, `src/shared/messages.ts#TAG` | S-B9 |
 | Compute frame | `src/compute/compute.ts` | S-X2, S-X3 |
-| Tooltip frame | `src/tooltip/tooltip.ts`, `src/tooltip/controller.ts#TooltipController`, `src/tooltip/controller.ts#connectTooltipFrame` | S-B9 |
+| Tooltip frame | `src/tooltip/tooltip.ts`, `src/tooltip/start.ts#readStartInputs`, `src/tooltip/controller.ts#TooltipController`, `src/tooltip/controller.ts#connectTooltipFrame` | S-B9 |
 | The facts channel | `src/shared/messages.ts#FACTS_CHANNEL`, `src/shared/messages.ts#CardFactsMessage`, `src/shared/messages.ts#FactsRequest`, `src/shared/messages.ts#parseCardFacts`, `src/shared/messages.ts#parseFactsRequest`, `src/compute/facts.ts#createShownFacts` | |
 | Popup | `src/popup/popup.ts`, `src/popup/view.ts#initPopup`, `src/popup/card-size-control.ts#initCardSize`, `src/popup/keep-card-control.ts#initKeepCard` | S-H1, S-H2 |
 | The popup reads the switches as the host does | `src/popup/view.ts#NO_CHANGES` | S-H1, S-H2 |
@@ -538,4 +538,5 @@ notice.
 - `src/tooltip/card-data.ts`
 - `src/tooltip/controller.ts`
 - `src/tooltip/frame-shape.ts`
+- `src/tooltip/start.ts`
 - `src/tooltip/tooltip.ts`
