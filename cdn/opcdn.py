@@ -884,13 +884,40 @@ def upload_release(s3, bucket: str, lr: LocalRelease, todo: list[ReleaseFile], l
     return 0
 
 
-def write_release_index(s3, bucket: str, lr: LocalRelease, log: Callable[[str], None] = print) -> None:
-    """The tool's own record of what was published (not part of the contract)."""
+def read_release_index(s3, bucket: str) -> dict:
+    """The tool's own record of what was published (not part of the contract), as it is on the
+    bucket. Read before anything is uploaded. A fresh record only when there is none yet: any
+    other failure to read it refuses the run, since a fresh record would replace every entry."""
     try:
-        idx = json.loads(s3.get_object(Bucket=bucket, Key=RELEASES_INDEX_KEY)["Body"].read())
-    except Exception:
-        idx = {"schemaVersion": 1, "releases": {}}
-    idx.setdefault("releases", {})[lr.id] = {"publishedAt": utc_now(), "bytes": {f.key.rsplit("/", 1)[1]: len(f.data) for f in lr.pinned}}
+        body = s3.get_object(Bucket=bucket, Key=RELEASES_INDEX_KEY)["Body"].read()
+    except Exception as e:  # botocore's NoSuchKey; anything else is a real error
+        code = str(getattr(e, "response", {}).get("Error", {}).get("Code", ""))
+        if code in ("404", "NoSuchKey", "NotFound"):
+            return {"schemaVersion": 1, "releases": {}}
+        raise Refused(f"{RELEASES_INDEX_KEY}: the release index could not be read ({type(e).__name__}: {e}); nothing written") from e
+    try:
+        idx = json.loads(body)
+    except ValueError as e:
+        raise Refused(f"{RELEASES_INDEX_KEY}: the release index is not valid JSON ({e}); nothing written") from e
+    if not isinstance(idx, dict) or not isinstance(idx.get("releases", {}), dict):
+        raise Refused(f"{RELEASES_INDEX_KEY}: the release index is not an object with a releases object; nothing written")
+    return idx
+
+
+def write_release_index(s3, bucket: str, lr: LocalRelease, log: Callable[[str], None] = print, *,
+                        idx: Optional[dict] = None, uploaded: bool = True) -> None:
+    """Record this release in `idx`, the index read before the uploads (`read_release_index`; read
+    now when not given): when files were uploaded (`--fix-metadata` included, which sets a new
+    publishedAt), or when the index does not list it yet (a run after a crash that found every file
+    already there). When nothing was uploaded and it is listed, the index is left as it is. Two runs
+    for different releases at once can drop each other's entry; a later run of that release, with
+    nothing to upload, adds it back."""
+    if idx is None:
+        idx = read_release_index(s3, bucket)
+    releases = idx.setdefault("releases", {})
+    if not uploaded and lr.id in releases:
+        return
+    releases[lr.id] = {"publishedAt": utc_now(), "bytes": {f.key.rsplit("/", 1)[1]: len(f.data) for f in lr.pinned}}
     s3.put_object(Bucket=bucket, Key=RELEASES_INDEX_KEY, Body=json.dumps(idx, indent=1).encode(),
                   ContentType="application/json", CacheControl=INDEX_CACHE)
     log(f"index: {RELEASES_INDEX_KEY} written")
@@ -1088,8 +1115,9 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
                     get=None, runtimes: Optional[dict] = None) -> int:
     """publish-release (SETTINGS.md, "Publishing a release"): every check first (seal, runtimes,
     models vs --sessions, the geometric settings and its index on the CDN, the config it would
-    write, remote state), then upload, verify live, and config.json last. A dry run makes every
-    check and writes nothing."""
+    write, remote state, the release index), then upload, the release index, verify live, and
+    config.json last; with --set-pointer the --config file is rewritten only after config.json is
+    uploaded. A dry run makes every check and writes nothing."""
     lr = load_local_release(Path(args.release), Path(args.legal) if args.legal else REPO / "release-legal")
     min_v, max_v = args.min_version, args.max_version
     if not min_v or not VERSION_RE.match(min_v) or (max_v and not VERSION_RE.match(max_v)):
@@ -1147,6 +1175,7 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
             raise Refused(problem)
     files = lr.pinned + lr.legal + ([lr.geometric] if lr.geometric else []) + [lr.doc_file]
     todo, there = remote_state(s3, t.bucket, files, args.fix_metadata)
+    index = read_release_index(s3, t.bucket)
     log(f"remote: {len(todo)} to upload, {len(there)} already there")
     for f in todo:
         log(f"  upload {f.key} ({len(f.data)} bytes)")
@@ -1157,8 +1186,7 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
         return 0
     if upload_release(s3, t.bucket, lr, todo, log):
         return 1
-    if todo:
-        write_release_index(s3, t.bucket, lr, log)
+    write_release_index(s3, t.bucket, lr, log, idx=index, uploaded=bool(todo))
     verify_live = verify_live or verify_release_live
     if verify_live(t.public_base, candidate=lr.id, expect_sha=block["sha256"], sessions=args.sessions,
                    expect_files={f.key.rsplit("/", 1)[1]: f.sha256 for f in lr.legal}, geometric=block.get("geometric")):
@@ -1167,12 +1195,18 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
     if config is None:
         log("no --config: the release folder is published; the pointer is not moved")
         return 0
-    if args.set_pointer:
-        Path(args.config).write_bytes(config)
-        log(f"{args.config}: release set")
     if execute(s3, t.bucket, None, config, log=log):
         return 1
-    return 1 if verify(t.public_base, 4) else 0
+    copy_failed = False
+    if args.set_pointer:  # only once the live file has it, so this copy is never ahead of the live one
+        try:
+            Path(args.config).write_bytes(config)
+            log(f"{args.config}: release set")
+        except OSError as e:
+            copy_failed = True
+            log(f"{args.config} could NOT be written ({e}). The live config.json now names release {lr.id}; "
+                "copy the live file into it by hand.")
+    return 1 if verify(t.public_base, 4) or copy_failed else 0
 
 
 def pointer_gate(public_base: str, rel: dict, get=None, runtimes: Optional[dict] = None, verify_live=None) -> Optional[str]:
@@ -1932,7 +1966,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--legal", help="publish-release: LICENSE, NOTICE, PROVENANCE.md for this release (default release-legal/)")
     ap.add_argument("--geometric", help="publish-release: the release's geometric settings file (index.path on this CDN)")
     ap.add_argument("--geo-manifest-sha256", help="publish-release: the SHA-256 of that index's manifest")
-    ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config first")
+    ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config, after config.json is uploaded")
     ap.add_argument("--replace-live", action="store_true",
                     help="publish/publish-release --config: allow a release block, language entries, namesOnly, geometric or a WebP picture source that differ from the live config.json's (a rollback, or a deliberate switch)")
     ap.add_argument("--sessions", action="store_true", help="also start the ONNX Runtime sessions in Node (a new model)")
@@ -2769,6 +2803,66 @@ def selftest_releases(refused) -> None:
         written = json.loads(cfg_file.read_text())
         assert written["release"] == pointer_block(lr, "0.3.0", None) and "maximumExtensionVersion" not in written["release"]
         assert "geometric" not in written["release"], "no --geometric: no geometric pointer"
+
+        # the release index: read before anything is uploaded; only "no such key" starts a fresh one
+        class BrokenIndex(FakeS3):
+            def __init__(self, error=None, body=None):
+                super().__init__({RELEASES_INDEX_KEY: (body, {})} if body is not None else None)
+                self.error = error
+
+            def get_object(self, *, Bucket, Key):
+                if Key == RELEASES_INDEX_KEY and self.error is not None:
+                    raise self.error
+                return super().get_object(Bucket=Bucket, Key=Key)
+
+        class Throttled(Exception):
+            response = {"Error": {"Code": "SlowDown"}}
+
+        class NoSuchKey(Exception):
+            response = {"Error": {"Code": "NoSuchKey"}}
+
+        stop = dict(verify_live=lambda *a, **k: 1)  # stop after the index, before config.json
+        cfg_file.write_text(json.dumps(cfg))
+        for broken in (BrokenIndex(Throttled("Please reduce your request rate.")), BrokenIndex(OSError("connection reset")),
+                       BrokenIndex(body=b"{not json"), BrokenIndex(body=b"[]"), BrokenIndex(body=b'{"releases": []}')):
+            for dry in (True, False):
+                before = dict(broken.objects)
+                assert refused(lambda: pr(SimpleNamespace(**{**vars(args), "dry_run": dry}), broken, **stop)), (broken.error, dry)
+                assert not broken.puts and broken.objects == before, "an index that cannot be read: nothing written"
+        assert cfg_file.read_text() == json.dumps(cfg), "nor the config file"
+        for fresh in (FakeS3(), BrokenIndex(NoSuchKey("The specified key does not exist."))):
+            assert pr(args, fresh, **stop) == 1
+            assert list(json.loads(fresh.objects[RELEASES_INDEX_KEY][0])["releases"]) == [rid], "no index yet: a new one"
+        old = {"schemaVersion": 1, "releases": {"f" * 16: {"publishedAt": "2026-01-01T00:00:00Z", "bytes": {}}}}
+        s3 = FakeS3({RELEASES_INDEX_KEY: (json.dumps(old).encode(), {})})
+        assert pr(args, s3, **stop) == 1
+        releases = json.loads(s3.objects[RELEASES_INDEX_KEY][0])["releases"]
+        assert set(releases) == {"f" * 16, rid} and releases["f" * 16] == old["releases"]["f" * 16], "earlier releases are kept"
+        s3.puts.clear()
+        assert pr(args, s3, **stop) == 1 and not s3.puts, "nothing to upload and already listed: the index is left as it is"
+        del releases[rid]
+        s3.objects[RELEASES_INDEX_KEY] = (json.dumps({"schemaVersion": 1, "releases": releases}).encode(), {}, None, None)
+        assert pr(args, s3, **stop) == 1 and [p[0] for p in s3.puts] == [RELEASES_INDEX_KEY], "a run after a crash adds the missing entry"
+        assert set(json.loads(s3.objects[RELEASES_INDEX_KEY][0])["releases"]) == {"f" * 16, rid}
+
+        # --set-pointer rewrites the --config file only once config.json is uploaded
+        s3 = FakeS3(fail={CONFIG_KEY})
+        try:
+            pr(args, s3, verify_live=lambda *a, **k: 0)
+            raise AssertionError("a failed config.json upload must not succeed")
+        except RuntimeError:
+            pass
+        assert CONFIG_KEY not in s3.objects and cfg_file.read_text() == json.dumps(cfg), "the copy is not ahead of the live file"
+        if os.geteuid() != 0:  # root can write a read-only file
+            cfg_file.chmod(0o444)
+            s3, verified = FakeS3(), []
+            real_verify, verify = verify, (lambda base, samples, get=None: verified.append(base) or 0)
+            try:
+                assert pr(args, s3, verify_live=lambda *a, **k: 0) == 1, "a copy that cannot be written fails the run"
+            finally:
+                verify = real_verify
+                cfg_file.chmod(0o644)
+            assert CONFIG_KEY in s3.objects and verified, "but config.json went out and was still verified"
 
         # --geometric: the stage's settings file, its index already on the CDN, bound to this bank
         bank_bytes = json.dumps({"entries": [{"cardId": "OP01-001"}, {"cardId": "OP01-002"}]}).encode()
