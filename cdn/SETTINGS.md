@@ -341,14 +341,20 @@ compressed (the bank and catalog are most of a card-only update).
    release with the stage off.
 4. **Remote state, through the S3 API only** (never the public URL, so no 404 is cached at the
    edge): missing files are uploaded, identical ones skipped, and another file's bytes under one of
-   the keys refuse the whole run before anything is written.
+   the keys refuse the whole run before anything is written. The tool's own record,
+   `vision/releases/index.json`, is read here too. Only "no such key" starts a new record. Any
+   other failure to read it, a file that is not a JSON object, or one whose `releases` is not an object, refuses
+   the run before anything is written, because a new record would replace every earlier entry.
 5. **Upload** the files, then `geometric.json`, then `release.json`; each is checked with HEAD.
+   Then this release is added to the record read in step 4. A run that finds every file already
+   there adds the release only when the record does not list it yet.
 6. **Verify live** (`verify-release-live`): the document over https, the runtime's checks on the
    served files, each file's SHA-256, type, cache rule, no NEL, CORS for each real extension id
    (`OPCDN_EXTENSION_IDS`) and compression; with a geometric pointer, `geometric.json` and its
    index's manifest and bank binding.
-7. **Pointer:** the `release` block is computed from what was verified (`--set-pointer` writes it
-   into the config file), and `config.json` is uploaded last.
+7. **Pointer:** the `release` block is computed from what was verified, and `config.json` is
+   uploaded last. `--set-pointer` writes the block into the config file only after that upload
+   succeeds, so the file never names a release that the live `config.json` does not.
 
 `opcdn.py publish --config F` refuses a `release` that does not verify live, so a pointer only ever
 moves to a verified folder, a rollback included. `opcdn.py verify-release-live` checks the live
