@@ -1,0 +1,13 @@
+{
+  "version": "0.8.0",
+  "chrome": { "submit": "auto", "publish": "default" },
+  "firefox": {
+    "releaseNotes": { "en-US": "0.8.0/amo-release-notes.en-US.md" },
+    "approvalNotes": "0.8.0/amo-approval-notes.md"
+  },
+  "permissionsChanged": false,
+  "before": [
+    { "url": "https://cdn.kenbunshoku.com/config.json", "why": "the settings file every install reads" },
+    { "url": "https://raw.githubusercontent.com/ryangswe/kenbunshoku/main/PRIVACY.md", "sha256": "bfdccbda8b3c5088882adf2344bcb21664ab1c9cddc7d309c0cff78e0216e959", "why": "the privacy policy the Chrome listing links, with 0.8.0's sentence on pictures asked for ahead of time" }
+  ]
+}
