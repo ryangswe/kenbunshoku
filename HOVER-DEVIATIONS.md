@@ -31,10 +31,11 @@ them in one place.
    stage off with `geometric: false`. On the One Piece test set, it raises the share of cards named
    right from 74.4% to 83.8% (see docs/accuracy.md).
 2. **Localized card pictures.** The Card language menu picks the language of the card pictures,
-   because the card game's publisher releases official pictures in some languages (French today).
-   This uses the `localizedArt` settings, a picture chain that tries the localized picture first,
-   the `{sourceFile}` maps and the settings file's `{sourceFile}` template variable, and an object
-   URL that is reused only for the same picture. All of it sits inside the tooltip frame.
+   because the card game's publisher releases official pictures in other languages (Kenbunshoku
+   offers French, Japanese and Korean today). This uses the `localizedArt` settings, a picture chain
+   that tries the localized picture first, the `{sourceFile}` maps and the settings file's
+   `{sourceFile}` template variable, and an object URL that is reused only for the same picture.
+   All of it sits inside the tooltip frame.
 3. **Card shape.** The tooltip's placeholder keeps the One Piece card's 63 × 88 mm shape.
 4. **Card numbers.** The printed-number pattern is in `kenbunshoku.config.json`.
 5. **Outline color.** The outline is navy, as set in `kenbunshoku.config.json`.

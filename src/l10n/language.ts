@@ -6,9 +6,9 @@
 //
 // Automatic (the toolkit's language recipe, `viewerLanguage`): the browser's preferred languages
 // in order, base subtag only (`fr-CA` → `fr`); the first that is English or offered wins, and
-// English when none is. So ["ja", "fr"] gives French, and ["en-US", "fr"] English. Chrome and
-// Firefox give the same list (navigator.languages). A chosen language the settings no longer
-// offer is treated as Automatic.
+// English when none is. With French offered and German not, ["de", "fr"] gives French, and
+// ["en-US", "fr"] English. Chrome and Firefox give the same list (navigator.languages). A chosen
+// language the settings no longer offer is treated as Automatic.
 
 import type { LocalizedArt, Settings } from "../settings/schema.js";
 import { AUTOMATIC } from "../shared/card-language.js";

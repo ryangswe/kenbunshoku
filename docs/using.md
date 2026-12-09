@@ -52,9 +52,10 @@ another card next to it shows that card, as on a fan of overlapping cards. The p
 card I'm pointing at** switch turns this off (see below).
 
 The picture is Bandai's official one. When Bandai publishes the card in your card language, the
-picture is in that language, and otherwise it is in English. French pictures arrived in version
-0.4.0. The popup's **Card language** menu sets the language, and by default it
-follows your browser.
+picture is in that language, and otherwise it is in English. Kenbunshoku has French, Japanese and
+Korean pictures today. French pictures arrived in version 0.4.0, and Japanese and Korean ones in
+December 2026, without an update. The popup's **Card language** menu sets the language, and by
+default it follows your browser.
 
 ## The toolbar popup
 
@@ -63,13 +64,13 @@ no video, on any page, until you turn it back on. It does not stop the settings 
 
 **Card language** sets the language of the card pictures. **Automatic**, the default, goes through
 the languages in your browser's language settings in order and takes the first one that is English
-or that Kenbunshoku has pictures in. For example, Japanese and then French gives French pictures,
-and English and then French gives English ones. You can also pick English, or any other language
-in the menu, whatever your browser's settings. Each language is named in its own language. The
-menu lists the languages Kenbunshoku offers today, so a new one can appear without an update. If
-a language you picked stops being offered, the pictures follow your browser until it comes back,
-and your choice is kept. The menu changes only the card pictures, and the popup itself stays
-in English.
+or that Kenbunshoku has pictures in. For example, German and then French gives French pictures,
+Japanese and then French gives Japanese ones, and English and then French gives English ones. You
+can also pick English, or any other language in the menu, whatever your browser's settings. Each
+language is named in its own language. The menu lists the languages Kenbunshoku offers today, so a
+new one can appear without an update. If a language you picked stops being offered, the pictures
+follow your browser until it comes back, and your choice is kept. The menu changes only the card
+pictures, and the popup itself stays in English.
 
 **Card size** sets how large the card's picture is shown, from 70% to 130% of its usual size
 (100% unless you change it). A card on show changes size at once. The picture still stays inside
