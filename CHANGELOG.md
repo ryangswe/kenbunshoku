@@ -7,10 +7,22 @@ which has the full notes and the download. Versions before 0.5.0 are described o
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.8.0 (2026-12-09)
+
+[GitHub release](https://github.com/ryangswe/kenbunshoku/releases/tag/v0.8.0)
+
 - Card pictures show sooner. While you point at a video, Kenbunshoku asks for the pictures of the
   cards it recognizes there, so a card's picture is usually ready by the time the pointer reaches
   it. It asks for at most 150 pictures ahead of time each time its hidden frame for a video is
   made. PRIVACY.md says so.
+  ([#94](https://github.com/ryangswe/kenbunshoku/pull/94))
+- The card tooltip no longer stays blank in a tab when it cannot read its settings. It shows card
+  names alone and reads the settings again on the next card, and a failed read no longer replaces
+  settings it already read.
+  ([#96](https://github.com/ryangswe/kenbunshoku/pull/96),
+  [#97](https://github.com/ryangswe/kenbunshoku/pull/97))
 
 ## 0.7.1 (2026-11-17)
 

@@ -53,8 +53,11 @@ describe("validateSettings", () => {
       schemaVersion: 1,
       updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/),
       namesOnly: false,
-      primary: { id: "cdn", template: "https://cdn.kenbunshoku.com/art/{art}" },
-      fallbacks: [{ id: "optcgapi", template: "https://optcgapi.com/media/static/Card_Images/{sourceFile}" }],
+      primary: { id: "cdn", template: "https://cdn.kenbunshoku.com/art/webp1/{art}.webp" },
+      fallbacks: [
+        { id: "cdn-original", template: "https://cdn.kenbunshoku.com/art/{art}" },
+        { id: "optcgapi", template: "https://optcgapi.com/media/static/Card_Images/{sourceFile}" },
+      ],
       geometric: true,
     });
   });
