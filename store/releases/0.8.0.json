@@ -8,6 +8,6 @@
   "permissionsChanged": false,
   "before": [
     { "url": "https://cdn.kenbunshoku.com/config.json", "why": "the settings file every install reads" },
-    { "url": "https://raw.githubusercontent.com/ryangswe/kenbunshoku/main/PRIVACY.md", "sha256": "586095d8e15a494119ae26c5f7b6bfee46cfe5f82df904213cab355e3259a1d3", "why": "the privacy policy the Chrome listing links, with 0.8.0's sentence on pictures asked for ahead of time" }
+    { "url": "https://raw.githubusercontent.com/ryangswe/kenbunshoku/main/PRIVACY.md", "sha256": "bfdccbda8b3c5088882adf2344bcb21664ab1c9cddc7d309c0cff78e0216e959", "why": "the privacy policy the Chrome listing links, with 0.8.0's sentence on pictures asked for ahead of time" }
   ]
 }
