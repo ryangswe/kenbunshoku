@@ -127,6 +127,34 @@ describe("loadLocalizedPictures", () => {
     const bad = JSON.stringify({ a: "../x" });
     await expect(loadLocalizedPictures("fr", art(sha(bad)), fetchBody(bad))).rejects.toThrow("card id: file");
   });
+
+  // Like the browser's fetch, these fakes give up on the answer or the body when the signal aborts.
+  const stalled = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+
+  it("gives up when no answer comes in time, so the cards show their usual pictures", async () => {
+    const fake = ((_url: string, init: RequestInit) => stalled(init.signal!)) as unknown as typeof fetch;
+    await expect(loadLocalizedPictures("fr", art(), fake, 20)).rejects.toThrow("no answer within 20 ms");
+  });
+
+  it("gives up when the body stalls after the answer", async () => {
+    const fake = (async (_url: string, init: RequestInit) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{"));
+          init.signal!.addEventListener("abort", () => controller.error(init.signal!.reason));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    }) as unknown as typeof fetch;
+    await expect(loadLocalizedPictures("fr", art(), fake, 20)).rejects.toThrow("no answer within 20 ms");
+  });
+
+  it("asks with a signal, so the browser can drop the request", async () => {
+    let seen: AbortSignal | undefined;
+    const fake = (async (_url: string, init: RequestInit) => ((seen = init.signal ?? undefined), new Response(body))) as unknown as typeof fetch;
+    await loadLocalizedPictures("fr", art(), fake);
+    expect(seen).toBeInstanceOf(AbortSignal);
+  });
 });
 
 describe("the localizedArt settings field", () => {

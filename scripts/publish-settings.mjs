@@ -99,12 +99,29 @@ const git = (...args) => {
     return stop(`git ${args[0]} failed: ${String(error.stderr ?? error.message).trim() || "no message"}`);
   }
 };
-/** A GET that stops with a plain message when the network or the server fails. */
+/** How long one read (GitHub, the live settings file) may take, answer and body together. */
+export const FETCH_TIMEOUT_MS = 30_000;
+
+/**
+ * A GET that reads the whole answer: `{ status, ok, text }`. Rejects with a plain reason when the
+ * network fails or the answer, body included, takes longer than `timeoutMs`.
+ */
+export async function fetchText(url, init = {}, fetchFn = fetch, timeoutMs = FETCH_TIMEOUT_MS) {
+  try {
+    const res = await fetchFn(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: res.status, ok: res.ok, text: await res.text() };
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw new Error(`no answer within ${timeoutMs / 1000} s`);
+    throw new Error(String(error?.cause?.code ?? error?.message ?? error));
+  }
+}
+
+/** fetchText, stopping with a plain message when it fails. */
 const get = async (url, what, init = {}) => {
   try {
-    return await fetch(url, init);
+    return await fetchText(url, init);
   } catch (error) {
-    return stop(`could not reach ${what} (${error.cause?.code ?? error.message}); check the network and run this again`);
+    return stop(`could not reach ${what} (${error.message}); check the network and run this again`);
   }
 };
 
@@ -135,7 +152,7 @@ async function main(argv) {
     const res = await get(`https://api.github.com/repos/${want.repo}/releases/tags/${want.tag}`, "GitHub", {
       headers: { accept: "application/vnd.github+json" },
     });
-    const problems = releaseProblems(res.status, res.ok ? await res.json() : null, want);
+    const problems = releaseProblems(res.status, res.ok ? JSON.parse(res.text) : null, want);
     if (res.status === 403 || res.status === 429) problems.push("GitHub limits how often it answers without signing in; wait an hour");
     if (problems.length > 0) stop(`${problems.join("; ")}. Wait for it, then run this again.`);
     say(`The update notice says ${local.update.latest} is out, and the ${want.tag} release has ${want.zip}.`);
@@ -146,7 +163,7 @@ async function main(argv) {
   // 3. What changes.
   const liveRes = await get(`${liveUrl}?t=${Date.now()}`, "the CDN", { cache: "no-store" });
   if (!liveRes.ok) stop(`could not read the live settings file (${liveRes.status})`);
-  const liveText = await liveRes.text();
+  const liveText = liveRes.text;
   if (liveText === localText) {
     say("The live settings file is already cdn/config.json. Nothing to publish.");
     return;
@@ -185,7 +202,9 @@ async function main(argv) {
 
   // 5. Read it back.
   const after = await get(`${liveUrl}?t=${Date.now()}`, "the CDN", { cache: "no-store" });
-  if ((await after.text()) !== localText) stop("the live file is not cdn/config.json yet; wait a minute and run this again to check");
+  if (after.text !== localText) {
+    stop("the live file is not cdn/config.json yet; wait a minute, then check with npm run publish:settings -- --check (it publishes nothing and says \"Nothing to publish\" once the file is live)");
+  }
   say("\nDone. The live settings file is cdn/config.json. Installed extensions follow within about an hour.");
 }
 

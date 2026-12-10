@@ -41,6 +41,10 @@ export const OUTLINE_GLOW_COLOR = CONFIG.outlineGlowColor ?? DEFAULT_OUTLINE_GLO
 /** One image attempt (request, body and decode) is given up on after this long. */
 export const IMAGE_TIMEOUT_MS = 5_000;
 
+/** A language's card list (request and body) is given up on after this long; the cards then
+ *  show their usual pictures until the next sync. */
+export const LIST_TIMEOUT_MS = 15_000;
+
 /** A source that failed this many times in a row is skipped until fresh settings are read. */
 export const SOURCE_FAILURE_LIMIT = 3;
 

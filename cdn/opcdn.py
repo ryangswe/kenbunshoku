@@ -641,6 +641,8 @@ def verify(public_base: str, samples: int, get=http_get) -> int:
 RELEASES_PREFIX = "vision/releases/"
 RELEASES_INDEX_KEY = "vision/releases/index.json"
 RELEASE_CACHE = "public, max-age=31536000, immutable"
+# verify-remote-release.mjs downloads the release and, with --sessions, opens its models in Node.
+NODE_VERIFY_TIMEOUT_S = 600
 RELEASE_ID = re.compile(r"^[0-9a-f]{16}$")
 FLAT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -809,7 +811,11 @@ def node_verify(args: list[str], run=None) -> dict:
     import subprocess
 
     run = run or subprocess.run
-    r = run(["node", str(REPO / "scripts" / "verify-remote-release.mjs"), *args], capture_output=True, text=True)
+    try:
+        r = run(["node", str(REPO / "scripts" / "verify-remote-release.mjs"), *args], capture_output=True, text=True,
+                timeout=NODE_VERIFY_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "reason": f"verify-remote-release.mjs gave no result within {NODE_VERIFY_TIMEOUT_S} s"}
     lines = [l for l in (r.stdout or "").splitlines() if l.startswith("{")]
     try:
         out = json.loads(lines[-1]) if lines else {}
@@ -817,6 +823,8 @@ def node_verify(args: list[str], run=None) -> dict:
         out = {}
     if not out:
         out = {"ok": False, "reason": f"verify-remote-release.mjs gave no result: {(r.stderr or '').strip()[-300:]}"}
+    elif out.get("ok") and r.returncode != 0:
+        out = {"ok": False, "reason": f"verify-remote-release.mjs said ok but exited with code {r.returncode}: {(r.stderr or '').strip()[-300:]}"}
     return out
 
 
@@ -2469,6 +2477,15 @@ def selftest() -> int:
             assert verify_l10n(base, "fr", 4, get=lambda u, origin=None: l10n_get(u, origin, ctype="image/png")) == 1
 
     selftest_releases(refused)
+    # node_verify: a run that never finishes, and an "ok" line from a run that then failed.
+    import subprocess
+
+    def hangs(*a, **k):
+        raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+    assert "within" in node_verify([], run=hangs)["reason"], "a hung verify run is a failure"
+    done = lambda code: (lambda *a, **k: subprocess.CompletedProcess(a[0], code, '{"ok": true}\n', "boom"))
+    assert node_verify([], run=done(0)) == {"ok": True}, "a clean ok run passes"
+    assert node_verify([], run=done(1))["ok"] is False, "an ok line with a failing exit code is a failure"
     selftest_webp(refused)
     print("selftest: ok")
     return 0
