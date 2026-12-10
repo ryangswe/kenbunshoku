@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error plain JavaScript build scripts
-import { changedFields, noticeRelease, releaseProblem, releaseProblems } from "../scripts/publish-settings.mjs";
+import { changedFields, fetchText, noticeRelease, releaseProblem, releaseProblems } from "../scripts/publish-settings.mjs";
 
 const config = JSON.parse(readFileSync(new URL("../cdn/config.json", import.meta.url), "utf-8")) as Record<string, unknown>;
 
@@ -92,5 +92,33 @@ describe("releaseProblems", () => {
 
   it("stops when the API cannot be read", () => {
     expect(releaseProblems(403, null, want)[0]).toMatch(/answered 403/);
+  });
+});
+
+describe("fetchText", () => {
+  // A fake fetch whose answer (or body) never comes; like the real one, it gives up when the signal aborts.
+  const never = (signal: AbortSignal) =>
+    new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+
+  it("reads the status and the whole body", async () => {
+    const fake = async () => ({ status: 200, ok: true, text: async () => "{}" });
+    await expect(fetchText("https://example.org", {}, fake as unknown as typeof fetch)).resolves.toEqual({ status: 200, ok: true, text: "{}" });
+  });
+
+  it("gives up when no answer comes in time", async () => {
+    const fake = (_url: string, init: RequestInit) => never(init.signal!);
+    await expect(fetchText("https://example.org", {}, fake as unknown as typeof fetch, 20)).rejects.toThrow("no answer within 0.02 s");
+  });
+
+  it("gives up when the body stalls after the answer", async () => {
+    const fake = async (_url: string, init: RequestInit) => ({ status: 200, ok: true, text: () => never(init.signal!) });
+    await expect(fetchText("https://example.org", {}, fake as unknown as typeof fetch, 20)).rejects.toThrow("no answer within 0.02 s");
+  });
+
+  it("names a network failure by its code", async () => {
+    const fake = async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+    };
+    await expect(fetchText("https://example.org", {}, fake as unknown as typeof fetch)).rejects.toThrow("ENOTFOUND");
   });
 });

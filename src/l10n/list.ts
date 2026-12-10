@@ -4,6 +4,7 @@
 // and used only when its bytes have the SHA-256 the settings file gives. Each file is a plain
 // name (letters, digits, `.`, `_`, `-`), filled into the language's template as {sourceFile}.
 
+import { LIST_TIMEOUT_MS } from "../constants.js";
 import type { ImageSource, LocalizedArt } from "../settings/schema.js";
 
 /** A language's pictures, ready for the picture chain: its source and its card list. */
@@ -32,11 +33,28 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Download and check a language's card list. Rejects when it cannot be used. */
-export async function loadLocalizedPictures(lang: string, art: LocalizedArt, fetchFn: typeof fetch): Promise<LocalizedPictures> {
-  const response = await fetchFn(art.list, { credentials: "omit", referrerPolicy: "no-referrer", cache: "default" });
-  if (!response.ok) throw new Error(`card list: HTTP ${response.status}`);
-  const bytes = await response.arrayBuffer();
+/** Download the list's bytes; rejects after `timeoutMs`, whether the answer or its body stalls. */
+async function download(url: string, fetchFn: typeof fetch, timeoutMs: number): Promise<ArrayBuffer> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    const response = await fetchFn(url, { credentials: "omit", referrerPolicy: "no-referrer", cache: "default", signal });
+    if (!response.ok) throw new Error(`card list: HTTP ${response.status}`);
+    return await response.arrayBuffer();
+  } catch (error) {
+    if (signal.aborted) throw new Error(`card list: no answer within ${timeoutMs} ms`);
+    throw error;
+  }
+}
+
+/** Download and check a language's card list. Rejects when it cannot be used, or after
+ *  `timeoutMs` (LIST_TIMEOUT_MS) without the whole list. */
+export async function loadLocalizedPictures(
+  lang: string,
+  art: LocalizedArt,
+  fetchFn: typeof fetch,
+  timeoutMs: number = LIST_TIMEOUT_MS,
+): Promise<LocalizedPictures> {
+  const bytes = await download(art.list, fetchFn, timeoutMs);
   if ((await sha256Hex(bytes)) !== art.listSha256) throw new Error("card list: SHA-256 mismatch");
   let raw: unknown;
   try {

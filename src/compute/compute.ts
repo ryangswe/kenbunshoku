@@ -276,4 +276,4 @@ void (async () => {
       };
     };
   }
-})();
+})().catch((error: unknown) => console.error("Kenbunshoku compute: the frame could not start.", error));
