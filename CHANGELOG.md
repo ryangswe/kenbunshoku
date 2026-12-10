@@ -7,7 +7,9 @@ which has the full notes and the download. Versions before 0.5.0 are described o
 
 ## Unreleased
 
-Nothing yet.
+- When the list of card pictures in your language does not finish downloading within 15 seconds,
+  cards now show their usual pictures. Before, they could keep the pictures of the language you
+  had picked before. Not merged yet.
 
 ## 0.8.0 (2026-12-09)
 

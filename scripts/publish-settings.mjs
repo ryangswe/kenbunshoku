@@ -103,8 +103,8 @@ const git = (...args) => {
 export const FETCH_TIMEOUT_MS = 30_000;
 
 /**
- * A GET that reads the whole answer: `{ status, ok, text }`. Rejects with a plain reason when the
- * network fails or the answer, body included, takes longer than `timeoutMs`.
+ * A GET that reads the whole answer and returns `{ status, ok, text }`. It rejects with a plain
+ * reason when the network fails or when the answer, body included, takes longer than `timeoutMs`.
  */
 export async function fetchText(url, init = {}, fetchFn = fetch, timeoutMs = FETCH_TIMEOUT_MS) {
   try {
@@ -116,14 +116,16 @@ export async function fetchText(url, init = {}, fetchFn = fetch, timeoutMs = FET
   }
 }
 
-/** fetchText, stopping with a plain message when it fails. */
-const get = async (url, what, init = {}) => {
+/** fetchText, stopping with a plain message and `next` (what to do about it) when it fails. */
+const get = async (url, what, init = {}, next = "check the network and run this again") => {
   try {
     return await fetchText(url, init);
   } catch (error) {
-    return stop(`could not reach ${what} (${error.message}); check the network and run this again`);
+    return stop(`could not reach ${what} (${error.message}); ${next}`);
   }
 };
+/** Once the file is published, a re-run would publish it again, so this checks without publishing. */
+const CHECK_AGAIN = "wait a minute, then check with npm run publish:settings -- --check (it publishes nothing and says \"Nothing to publish\" once the file is live)";
 
 async function main(argv) {
   const checkOnly = argv.includes("--check");
@@ -201,10 +203,8 @@ async function main(argv) {
   if (opcdn("verify", "--env-file", ".env") !== 0) stop("the verify step failed; the file may be published but look wrong. Send the output above to whoever helps you");
 
   // 5. Read it back.
-  const after = await get(`${liveUrl}?t=${Date.now()}`, "the CDN", { cache: "no-store" });
-  if (after.text !== localText) {
-    stop("the live file is not cdn/config.json yet; wait a minute, then check with npm run publish:settings -- --check (it publishes nothing and says \"Nothing to publish\" once the file is live)");
-  }
+  const after = await get(`${liveUrl}?t=${Date.now()}`, "the CDN", { cache: "no-store" }, CHECK_AGAIN);
+  if (after.text !== localText) stop(`the live file is not cdn/config.json yet; ${CHECK_AGAIN}`);
   say("\nDone. The live settings file is cdn/config.json. Installed extensions follow within about an hour.");
 }
 

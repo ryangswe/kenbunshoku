@@ -2477,11 +2477,13 @@ def selftest() -> int:
             assert verify_l10n(base, "fr", 4, get=lambda u, origin=None: l10n_get(u, origin, ctype="image/png")) == 1
 
     selftest_releases(refused)
-    # node_verify: a run that never finishes, and an "ok" line from a run that then failed.
+    # Checks that node_verify gives the run a time limit, fails a run that never finishes, and fails
+    # an "ok" line from a run that then exits with an error.
     import subprocess
 
     def hangs(*a, **k):
-        raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+        assert k.get("timeout") == NODE_VERIFY_TIMEOUT_S, "node_verify gives the run a time limit"
+        raise subprocess.TimeoutExpired(a[0], k["timeout"])
     assert "within" in node_verify([], run=hangs)["reason"], "a hung verify run is a failure"
     done = lambda code: (lambda *a, **k: subprocess.CompletedProcess(a[0], code, '{"ok": true}\n', "boom"))
     assert node_verify([], run=done(0)) == {"ok": True}, "a clean ok run passes"
