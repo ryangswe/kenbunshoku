@@ -57,6 +57,8 @@ export interface Settings {
   geometric: boolean;
   /** The `release` field as written (null when absent); see the vendored remote-release.js (parsePointer). */
   release?: unknown;
+  /** Optional version-targeted `releases[]` array as written; see the vendored remote-release.js (parsePointers). */
+  releases?: unknown;
   /** Card pictures by language (`fr`, `ja`…); empty when the file offers none. */
   localizedArt?: Record<string, LocalizedArt>;
 }
@@ -228,6 +230,7 @@ export function validateSettings(raw: unknown, allowedHosts: readonly string[] =
       update: updateField(raw.update, problems),
       geometric: geometricField(raw.geometric, problems),
       release: raw.release === undefined ? null : raw.release,
+      ...(raw.releases !== undefined ? { releases: raw.releases } : {}),
       localizedArt: localizedArtField(raw.localizedArt, allowedHosts, problems),
     },
     problems,

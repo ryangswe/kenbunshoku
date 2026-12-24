@@ -34,6 +34,7 @@ import {
   geometricLine,
   parseGeometricPointer,
   recordSkip,
+  selectPointerRaw,
   type ReleaseDecision,
   type RemoteReleaseChoice,
 } from "../../vendor/cardvision-browser/remote-release.js";
@@ -137,15 +138,23 @@ void (async () => {
         ? {
             chooseRelease: async (hooks: { onDownloading(): void }): Promise<RemoteReleaseChoice> => {
               const bundled = page.request!;
-              // The `release` field as read once for this page: the release and its stage follow it.
+              const running = chrome.runtime.getManifest().version;
+              // The `release`/`releases[]` fields as read once for this page: the release and its stage follow them.
               let releaseField: unknown = null;
+              let releasesField: unknown = null;
               let choice: RemoteReleaseChoice;
               try {
                 choice = await chooseRelease(
                   {
                     storage: chrome.storage.local,
-                    readReleaseField: async () => (releaseField = (await settings.read()).settings.release ?? null),
-                    running: chrome.runtime.getManifest().version,
+                    readReleaseField: async () => {
+                      const s = (await settings.read()).settings;
+                      releaseField = s.release ?? null;
+                      releasesField = s.releases ?? null;
+                      return releaseField;
+                    },
+                    readReleasesField: async () => releasesField,
+                    running,
                     now: () => performance.now(),
                     bundled,
                     buildCardTable: (catalog) => buildCardTable(catalog, { printed: CONFIG.printedNumber === "catalog" }),
@@ -160,9 +169,10 @@ void (async () => {
                 // After a pointer was read, anything unexpected is a fallback like rules 6-12: the stage
                 // stays off unless the pointer's index is the bundled one (the remote index stays cached).
                 const reason = `unexpected:${String(error)}`;
-                return { source: "bundled", reason, pointer: null, downloaded: 0, ms: 0, ...(releaseField ? { request: fallbackRequest(bundled, parseGeometricPointer(releaseField)) } : {}) };
+                const selected = selectPointerRaw({ release: releaseField, releases: releasesField }, running);
+                return { source: "bundled", reason, pointer: null, downloaded: 0, ms: 0, ...(selected ? { request: fallbackRequest(bundled, parseGeometricPointer(selected)) } : {}) };
               }
-              const field = parseGeometricPointer(releaseField);
+              const field = parseGeometricPointer(selectPointerRaw({ release: releaseField, releases: releasesField }, running));
               // Chosen before anything was fetched (rules 1-5): the bundled release, with its stage.
               if (choice.source === "bundled") return chosenBeforeFetch(choice.reason) ? choice : { ...choice, request: fallbackRequest(bundled, field) };
               const check = await checkRemoteGeometric(field, page.geometric !== null, { fetch: (...args) => fetch(...args), sha256Hex, settingsUrl });
