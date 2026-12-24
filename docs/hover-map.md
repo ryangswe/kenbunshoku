@@ -22,7 +22,7 @@ Most of a hover's work in the page is the toolkit's, vendored in `vendor/cardvis
   not draw it yet, so this page draws it only as a box, with the clauses it carries out.
 
 The rules, one clause per behavior, are in the toolkit's
-[hover spec](https://github.com/ryangswe/riftsight-vision/blob/e1bf3c783b7a0583933127e01542a6607b93f14a/docs/hover-spec.md),
+[hover spec](https://github.com/ryangswe/riftsight-vision/blob/9e5f4660bf778897f1a094fdeea4b823c31834dd/docs/hover-spec.md),
 at the commit vendored here. Its list of clauses is vendored as
 `vendor/cardvision-browser/hover-spec.json`. This page shows the structure and the flows: which
 part decides what, and in what order the parts talk. It does not repeat the rules; each element
