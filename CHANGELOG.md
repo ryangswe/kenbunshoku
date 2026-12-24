@@ -7,6 +7,9 @@ which has the full notes and the download. Versions before 0.5.0 are described o
 
 ## Unreleased
 
+- Updated the vendored cardvision runtime and shared hover host from 0.15.0 to 0.17.0
+  (`9e5f4660bf77`, keeping the pinned OpenCV 5.0.0 geometric stage) and wired optional
+  `releases[]` version-targeted CDN pointer selection in the compute frame.
 - When the list of card pictures in your language does not finish downloading within 15 seconds,
   cards now show their usual pictures. Before, they could keep the pictures of the language you
   had picked earlier. Not merged yet.
