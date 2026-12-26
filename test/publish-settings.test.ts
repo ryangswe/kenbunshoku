@@ -54,6 +54,37 @@ describe("releaseProblem", () => {
     expect(releaseProblem(bare, config)).toContain("the live settings file names none");
   });
 
+  it("stops when the live file carries releases[] and local drops, adds, or alters it", () => {
+    const ptr = {
+      id: "0123456789abcdef",
+      path: "vision/releases/0123456789abcdef/release.json",
+      sha256: "a".repeat(64),
+      minimumExtensionVersion: "0.9.0",
+    };
+    const other = {
+      id: "fedcba9876543210",
+      path: "vision/releases/fedcba9876543210/release.json",
+      sha256: "b".repeat(64),
+      minimumExtensionVersion: "0.9.0",
+    };
+    const withReleases = { ...config, releases: [ptr] };
+    expect(releaseProblem(withReleases, JSON.parse(JSON.stringify(withReleases)))).toBeNull();
+    expect(releaseProblem({ ...withReleases, update: { latest: "0.0.1", url: "https://github.com/ryangswe/kenbunshoku/releases/tag/v0.0.1" } }, withReleases)).toBeNull();
+    expect(releaseProblem(withReleases, config)).toContain("releases block is none, but the live settings file has [0123456789abcdef]");
+    expect(releaseProblem(config, withReleases)).toContain("releases block is [0123456789abcdef], but the live settings file has none");
+    expect(releaseProblem(withReleases, { ...config, releases: [other] })).toContain("[fedcba9876543210], but the live settings file has [0123456789abcdef]");
+    expect(releaseProblem(withReleases, { ...config, releases: [{ ...ptr, sha256: "0".repeat(64) }] })).toContain(
+      "releases block differs from the live one (both name [0123456789abcdef])",
+    );
+    expect(releaseProblem(withReleases, { ...config, releases: [] })).toContain("releases block is [], but the live settings file has [0123456789abcdef]");
+    const bothDiff = releaseProblem(
+      { ...config, release: { ...(config.release as object), id: "1111111111111111" }, releases: [ptr] },
+      config,
+    );
+    expect(bothDiff).toContain("the live settings file names 1111111111111111");
+    expect(bothDiff).toContain("releases block is none, but the live settings file has [0123456789abcdef]");
+  });
+
   it("does not compare with a live file that is not JSON", () => {
     expect(releaseProblem(null, config)).toBeNull();
   });

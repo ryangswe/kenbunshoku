@@ -29,13 +29,13 @@ describe("the bundled default settings (cdn/config.json)", () => {
 });
 
 describe("validateSettings", () => {
-  it.runIf(IS_KENBUNSHOKU)("accepts Kenbunshoku's bundled default as it ships", () => {
-    const { settings, problems } = validateWithHosts(DEFAULT_CONFIG);
+  function assertKenbunshokuDefaultShape(raw: unknown): void {
+    const { settings, problems } = validateWithHosts(raw);
     expect(problems).toEqual([]);
-    // cdn/config.json mirrors the live settings file, so its date, update notice and release pointer
+    // cdn/config.json mirrors the live settings file, so its date, update notice and release pointers
     // move with each publish: the notice may be absent or must name a version and the releases page;
-    // the pointer may be absent or must be one the extension accepts, geometric part included.
-    const { release, update, localizedArt, ...rest } = settings!;
+    // the pointers may be absent or must be ones the extension accepts, geometric part included.
+    const { release, releases, update, localizedArt, ...rest } = settings!;
     // Pictures in other languages, when published, come from our CDN only.
     for (const art of Object.values(localizedArt ?? {})) {
       expect(art.template.startsWith("https://cdn.kenbunshoku.com/l10n/")).toBe(true);
@@ -49,6 +49,13 @@ describe("validateSettings", () => {
       expect(parsePointer(release).kind).toBe("pointer");
       expect(parseGeometricPointer(release).kind).not.toBe("malformed");
     }
+    if (releases !== null && releases !== undefined) {
+      expect(Array.isArray(releases)).toBe(true);
+      for (const entry of releases as unknown[]) {
+        expect(parsePointer(entry).kind).toBe("pointer");
+        expect(parseGeometricPointer(entry).kind).not.toBe("malformed");
+      }
+    }
     expect(rest).toEqual({
       schemaVersion: 1,
       updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/),
@@ -60,6 +67,43 @@ describe("validateSettings", () => {
       ],
       geometric: true,
     });
+  }
+
+  it.runIf(IS_KENBUNSHOKU)("accepts Kenbunshoku's bundled default as it ships", () => {
+    assertKenbunshokuDefaultShape(DEFAULT_CONFIG);
+  });
+
+  it.runIf(IS_KENBUNSHOKU)("still accepts the bundled default shape when a live releases[] array is mirrored into it", () => {
+    const withReleases = {
+      ...DEFAULT_CONFIG,
+      releases: [
+        {
+          id: "0123456789abcdef",
+          path: "vision/releases/0123456789abcdef/release.json",
+          sha256: "a".repeat(64),
+          minimumExtensionVersion: "0.9.0",
+          geometric: {
+            path: "vision/releases/0123456789abcdef/geometric.json",
+            sha256: "b".repeat(64),
+            manifestSha256: "c".repeat(64),
+          },
+        },
+      ],
+    };
+    assertKenbunshokuDefaultShape(withReleases);
+  });
+
+  it("keeps releases as written when present, and omits it when absent", () => {
+    const ptr = {
+      id: "0123456789abcdef",
+      path: "vision/releases/0123456789abcdef/release.json",
+      sha256: "a".repeat(64),
+      minimumExtensionVersion: "0.9.0",
+    };
+    expect(validateSettings(base()).settings).not.toHaveProperty("releases");
+    const { settings, problems } = validateSettings({ ...base(), releases: [ptr] });
+    expect(problems).toEqual([]);
+    expect(settings?.releases).toEqual([ptr]);
   });
 
   it("keeps a primary on the WebP copies, with the originals as the first fallback (cdn/README.md)", () => {
