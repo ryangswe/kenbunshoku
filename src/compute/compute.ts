@@ -27,14 +27,17 @@ import { productConfig } from "../shared/product.js";
 import {
   buildCardTable,
   checkRemoteGeometric,
+  checkRemoteSpatial,
   chooseRelease,
   chosenBeforeFetch,
   decisionLine,
   fallbackRequest,
   geometricLine,
   parseGeometricPointer,
+  parseSpatialPointer,
   recordSkip,
-  selectPointerRaw,
+  spatialFallbackRequest,
+  spatialLine,
   type ReleaseDecision,
   type RemoteReleaseChoice,
 } from "../../vendor/cardvision-browser/remote-release.js";
@@ -48,6 +51,7 @@ import { AUTOMATIC, CARD_LANGUAGE_KEY, readCardLanguage } from "../shared/card-l
 import { type CardTable, knownCard } from "../tooltip/card-data.js";
 import { LAST_GOOD_KEY } from "../../vendor/cardvision-browser/host-settings.js";
 import { buildLoadRequest, type GeometricOption, type LoadRequest, stageForPage } from "./load-request.js";
+import { hasWebGpuPointer, probeWebGpuAvailable, rawPointerFor } from "./remote-stages.js";
 
 declare const __DEV__: boolean;
 /** Dev builds only: a shorter idle unload (`npm run build -- --dev --idle-unload-ms N`); null otherwise. */
@@ -57,6 +61,8 @@ declare const __IDLE_UNLOAD_MS__: number | null;
 const frames: Array<Record<string, number | null>> = [];
 let geometricBytes: number | null = null;
 let geometricReason: string | null = null;
+let spatialBytes: number | null = null;
+let spatialReason: string | null = null;
 // In dev builds, these record when this page finished loading and when the first message from the
 // embedding page (the content script's hello) arrived, in epoch ms. The hover browser test reports
 // the difference.
@@ -142,18 +148,23 @@ void (async () => {
               // The `release`/`releases[]` fields as read once for this page: the release and its stage follow them.
               let releaseField: unknown = null;
               let releasesField: unknown = null;
+              let spatialEnabled = true;
+              let webGpuAvailable = false;
               let choice: RemoteReleaseChoice;
               try {
+                const s = (await settings.read()).settings;
+                releaseField = s.release ?? null;
+                releasesField = s.releases ?? null;
+                spatialEnabled = s.spatial !== false;
+                webGpuAvailable = hasWebGpuPointer({ release: releaseField, releases: releasesField })
+                  ? await probeWebGpuAvailable()
+                  : false;
                 choice = await chooseRelease(
                   {
                     storage: chrome.storage.local,
-                    readReleaseField: async () => {
-                      const s = (await settings.read()).settings;
-                      releaseField = s.release ?? null;
-                      releasesField = s.releases ?? null;
-                      return releaseField;
-                    },
+                    readReleaseField: async () => releaseField,
                     readReleasesField: async () => releasesField,
+                    webGpuAvailable,
                     running,
                     now: () => performance.now(),
                     bundled,
@@ -169,17 +180,43 @@ void (async () => {
                 // After a pointer was read, anything unexpected is a fallback like rules 6-12: the stage
                 // stays off unless the pointer's index is the bundled one (the remote index stays cached).
                 const reason = `unexpected:${String(error)}`;
-                const selected = selectPointerRaw({ release: releaseField, releases: releasesField }, running);
-                return { source: "bundled", reason, pointer: null, downloaded: 0, ms: 0, ...(selected ? { request: fallbackRequest(bundled, parseGeometricPointer(selected)) } : {}) };
+                const selected = rawPointerFor({ release: releaseField, releases: releasesField }, running, webGpuAvailable, null);
+                const fb = spatialFallbackRequest(fallbackRequest(bundled, parseGeometricPointer(selected)), parseSpatialPointer(selected));
+                return { source: "bundled", reason, pointer: null, downloaded: 0, ms: 0, ...(selected ? { request: fb } : {}) };
               }
-              const field = parseGeometricPointer(selectPointerRaw({ release: releaseField, releases: releasesField }, running));
-              // Chosen before anything was fetched (rules 1-5): the bundled release, with its stage.
-              if (choice.source === "bundled") return chosenBeforeFetch(choice.reason) ? choice : { ...choice, request: fallbackRequest(bundled, field) };
-              const check = await checkRemoteGeometric(field, page.geometric !== null, { fetch: (...args) => fetch(...args), sha256Hex, settingsUrl });
+              const rawSelected = rawPointerFor(
+                { release: releaseField, releases: releasesField },
+                running,
+                webGpuAvailable,
+                choice.pointer,
+              );
+              const geoField = parseGeometricPointer(rawSelected);
+              const spField = parseSpatialPointer(rawSelected);
+              const bundledFallback = spatialFallbackRequest(fallbackRequest(bundled, geoField), spField);
+              // Chosen before anything was fetched (rules 1-5, including webgpu-required): keep the bundled stage.
+              if (choice.source === "bundled") {
+                return chosenBeforeFetch(choice.reason) || choice.reason === "webgpu-required"
+                  ? choice
+                  : { ...choice, request: bundledFallback };
+              }
+              let request = choice.request;
+              const check = await checkRemoteGeometric(geoField, page.geometric !== null, { fetch: (...args) => fetch(...args), sha256Hex, settingsUrl });
               geometricReason = check.ok ? "ok" : check.reason;
               console.info(geometricLine(CONFIG.name, choice.pointer.id, check));
-              const request = check.ok ? { ...choice.request, geometricUrl: check.url, geometricManifestSha256: check.manifestSha256 } : choice.request;
-              return { ...choice, request, fallback: fallbackRequest(bundled, field) };
+              if (check.ok) {
+                request = { ...request, geometricUrl: check.url, geometricManifestSha256: check.manifestSha256 };
+              }
+              if (spField.kind !== "absent") {
+                const spCheck = await checkRemoteSpatial(spField, spatialEnabled, { fetch: (...args) => fetch(...args), sha256Hex, settingsUrl });
+                spatialReason = spCheck.ok ? "ok" : spCheck.reason;
+                console.info(spatialLine(CONFIG.name, choice.pointer.id, spCheck));
+                if (spCheck.ok) {
+                  request = { ...request, spatialUrl: spCheck.url, spatialIndexSha256: spCheck.indexSha256, spatialLazy: true };
+                }
+              } else {
+                spatialReason = "spatial-absent";
+              }
+              return { ...choice, request, fallback: bundledFallback };
             },
             recordSkip: (pointer, reason) => void recordSkip(chrome.storage.local, pointer, reason).catch(() => undefined),
           }
@@ -198,6 +235,13 @@ void (async () => {
           console.info(`[${CONFIG.name}] geometric source=off reason=${geometricReason} pointer=${lastDecision.pointer ?? "-"}`);
         }
       },
+      onSpatialStatus: (status) => {
+        if (__DEV__) spatialBytes = status.bytes;
+        if (status.state === "off" && status.reason && status.reason !== "worker-restarted" && lastDecision?.source === "remote") {
+          spatialReason = `spatial-runtime:${status.reason}`;
+          console.info(`[${CONFIG.name}] spatial source=off reason=${spatialReason} pointer=${lastDecision.pointer ?? "-"}`);
+        }
+      },
     },
     observe: {
       // A remote release's card facts go to the tooltip frame before the card itself (facts.ts).
@@ -214,6 +258,7 @@ void (async () => {
           detectorMs: analysis.timings.detectorMs,
           recognizeMs: analysis.timings.recognizeMs,
           geometricMs: analysis.timings.geometricMs ?? null,
+          spatialMs: analysis.timings.spatialMs ?? null,
           faces: faces.length,
           verified: faces.filter((b) => b.face?.geometric).length,
           changed: faces.filter((b) => b.face?.geometric && b.face.geometric.before.topId !== b.face.topId).length,
@@ -279,6 +324,9 @@ void (async () => {
         geometric: status?.geometric ?? null,
         geometricBytes,
         geometricReason,
+        spatial: status?.spatial ?? null,
+        spatialBytes,
+        spatialReason,
         frames,
         prefetch: prefetch.stats(),
         loadedAt,

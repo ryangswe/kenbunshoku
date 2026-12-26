@@ -82,7 +82,35 @@ describe("the compute frame on the hover host", () => {
 
   it("asks for the geometric stage's two options: only the card under the pointer, loaded at the first pointer", () => {
     expect(productConfig(false).capabilities.geometricStage).toBe(true);
+    expect(productConfig(false).capabilities.spatialStage).toBe(true);
     expect(GEOMETRIC_OPTIONS).toEqual({ geometricScope: "focus", geometricLoad: "pointer" });
+  });
+
+  it("loads a remote zero-OpenCV spatial stage lazily at the first pointer with spatialLazy: true", async () => {
+    const request = {
+      ...buildLoadRequest("chrome-extension://x/release/release.json", "chrome-extension://x/runtime/", null),
+      spatialUrl: "https://cdn.kenbunshoku.com/vision/releases/0123456789abcdef/spatial.json",
+      spatialIndexSha256: "b".repeat(64),
+      spatialLazy: true,
+    };
+    const t = await start(SITE_ORIGIN, request);
+    await flush();
+    const spatialAsks = () => t.posted().filter((m) => m.kind === "load-spatial");
+    expect(t.posted().some((m) => m.kind === "load")).toBe(true);
+    expect(t.posted().some((m) => "spatialUrl" in m)).toBe(false);
+    t.workers.at(-1)!.reply(statusOk(RID));
+    t.page.fromPage({ kind: "hello", version: PROTOCOL_VERSION });
+    await flush();
+    expect(spatialAsks()).toEqual([]);
+    t.page.fromPage({ kind: "pointer", x: 0.5, y: 0.5, mediaTime: 1, touch: false });
+    await flush();
+    expect(spatialAsks()).toHaveLength(1);
+    expect(spatialAsks()[0]).toMatchObject({
+      kind: "load-spatial",
+      spatialUrl: request.spatialUrl,
+      spatialIndexSha256: request.spatialIndexSha256,
+      spatialLazy: true,
+    });
   });
 
   it("loads the geometric stage at the first pointer, not with the release (owner, 2026-11-12)", async () => {

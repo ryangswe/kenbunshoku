@@ -168,6 +168,15 @@ describe("validateSettings", () => {
       expect(settings?.geometric).toBe(true);
       expect(problems.some((p) => p.startsWith("geometric: ignored"))).toBe(true);
     });
+
+    it("reads optional spatial kill switch and ignores invalid values", () => {
+      expect(validateSettings(base()).settings?.spatial).toBeUndefined();
+      expect(validateSettings({ ...base(), spatial: false }).settings?.spatial).toBe(false);
+      expect(validateSettings({ ...base(), spatial: true }).settings?.spatial).toBe(true);
+      const { settings, problems } = validateSettings({ ...base(), spatial: "no" });
+      expect(settings?.spatial).toBeUndefined();
+      expect(problems.some((p) => p.startsWith("spatial: ignored"))).toBe(true);
+    });
   });
 
   const P = UPDATE_URL_PREFIX ?? "";

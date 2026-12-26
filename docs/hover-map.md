@@ -22,7 +22,7 @@ Most of a hover's work in the page is the toolkit's, vendored in `vendor/cardvis
   not draw it yet, so this page draws it only as a box, with the clauses it carries out.
 
 The rules, one clause per behavior, are in the toolkit's
-[hover spec](https://github.com/ryangswe/riftsight-vision/blob/9e5f4660bf778897f1a094fdeea4b823c31834dd/docs/hover-spec.md),
+[hover spec](https://github.com/ryangswe/riftsight-vision/blob/72f49a05aed78ba8c5399e818d18d62386bfd2e3/docs/hover-spec.md),
 at the commit vendored here. Its list of clauses is vendored as
 `vendor/cardvision-browser/hover-spec.json`. This page shows the structure and the flows: which
 part decides what, and in what order the parts talk. It does not repeat the rules; each element
@@ -188,7 +188,7 @@ flowchart TD
 | Element | Anchors | Spec |
 | --- | --- | --- |
 | The config | `src/shared/product.ts#productConfig`, `src/constants.ts#VIDEO_SITES`, `src/config.ts#CONFIG` | S-G1, S-G2, S-G3, S-G5 |
-| The geometric stage's capability | `src/shared/product.ts#productConfig` | S-A3 |
+| The geometric and spatial stages' capabilities | `src/shared/product.ts#productConfig` | S-A3 |
 | The tooltip frame's parent check | `src/tooltip/controller.ts#connectTooltipFrame` | S-B9 |
 
 ### 2b. How does the compute frame start?
