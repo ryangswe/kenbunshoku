@@ -1186,8 +1186,12 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
                 problems.append(nel_problem(h))
             for ext in ids:
                 origin = f"chrome-extension://{ext}"
-                _, ch, _ = get(f"{url}?{bust}", origin=origin, method="HEAD")
-                if ch.get("access-control-allow-origin") not in ("*", origin):
+                cstatus, ch, _ = get(f"{url}?{bust}", origin=origin, method="HEAD")
+                if cstatus == 0:
+                    problems.append(f"CORS probe for {origin} failed ({ch.get('x-error', 'network error')})")
+                elif cstatus != 200:
+                    problems.append(f"CORS probe for {origin} returned HTTP {cstatus}")
+                elif ch.get("access-control-allow-origin") not in ("*", origin):
                     problems.append(f"no CORS header for {origin}")
             if problems:
                 fail(f"{name}: " + "; ".join(problems))
@@ -1196,9 +1200,14 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
             note = ""
             if ctype == "application/json":
                 # A GET: a CDN may leave content-encoding off a HEAD answer. The body is not decoded or used.
-                _, eh, _ = get(f"{url}?{bust}", headers={"Accept-Encoding": "gzip, br, zstd"})
-                enc = eh.get("content-encoding")
-                note = f", content-encoding {enc}" if enc else ", WARNING: served uncompressed"
+                estatus, eh, _ = get(f"{url}?{bust}", headers={"Accept-Encoding": "gzip, br, zstd"})
+                if estatus == 0:
+                    note = f", WARNING: could not check compression ({eh.get('x-error', 'network error')})"
+                elif estatus != 200:
+                    note = f", WARNING: could not check compression (HTTP {estatus})"
+                else:
+                    enc = eh.get("content-encoding")
+                    note = f", content-encoding {enc}" if enc else ", WARNING: served uncompressed"
             print(f"ok   {name}: {len(data)} bytes{note}")
         if geo and "geometric.json" in bodies:
             try:
@@ -1231,7 +1240,9 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
                     origin0 = f"chrome-extension://{ids[0]}" if ids else None
                     sp_problems: list[str] = []
                     hstatus, hh, _ = get(f"{surl}?{bust}", origin=origin0, method="HEAD")
-                    if hstatus != 200:
+                    if hstatus == 0:
+                        sp_problems.append(f"HEAD failed ({hh.get('x-error', 'network error')})")
+                    elif hstatus != 200:
                         sp_problems.append(f"HEAD HTTP {hstatus}")
                     else:
                         if hh.get("content-type") != "application/octet-stream":
@@ -1246,12 +1257,18 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
                             sp_problems.append(nel_problem(hh))
                         for ext in ids:
                             ext_origin = f"chrome-extension://{ext}"
-                            _, ch, _ = get(f"{surl}?{bust}", origin=ext_origin, method="HEAD")
-                            if ch.get("access-control-allow-origin") not in ("*", ext_origin):
+                            cstatus, ch, _ = get(f"{surl}?{bust}", origin=ext_origin, method="HEAD")
+                            if cstatus == 0:
+                                sp_problems.append(f"CORS probe for {ext_origin} failed ({ch.get('x-error', 'network error')})")
+                            elif cstatus != 200:
+                                sp_problems.append(f"CORS probe for {ext_origin} returned HTTP {cstatus}")
+                            elif ch.get("access-control-allow-origin") not in ("*", ext_origin):
                                 sp_problems.append(f"no CORS header for {ext_origin}")
                     # Verify HTTP 206 Range + CVSPAT magic header (required by LazyRangeSpatialIndex).
                     rstatus, rh, rdata = get(f"{surl}?{bust}", origin=origin0, headers={"Range": "bytes=0-63"})
-                    if rstatus != 206:
+                    if rstatus == 0:
+                        sp_problems.append(f"Range bytes=0-63 failed ({rh.get('x-error', 'network error')})")
+                    elif rstatus != 206:
                         sp_problems.append(f"Range bytes=0-63 returned HTTP {rstatus}, want 206")
                     else:
                         if len(rdata) != 64:
@@ -1330,27 +1347,52 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
 def live_models(public_base: str, runtimes: dict, min_v: str, max_v: Optional[str], get=None) -> list[tuple[str, str, str]]:
     """The models installs run now: every valid live pointer's release (`release` and `releases[]`),
     else the release bundled in each extension version the new pointer would reach (cdn/RUNTIMES.json).
-    (label, detector sha256, recognizer sha256) each."""
+    (label, detector sha256, recognizer sha256) each. Any failed or unreadable live config or release
+    document refuses rather than silently falling back to bundled models."""
     get = get or http_get
-    status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
-    live_out: list[tuple[str, str, str]] = []
-    if status == 200:
+    hint = "cannot check whether the models changed (re-run with --sessions to check both ONNX Runtime sessions anyway)"
+    status, h, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
+    if status == 404:
+        cfg = None
+    elif status == 0:
+        raise Refused(f"could not read live {CONFIG_KEY} ({h.get('x-error', 'network error')}): {hint}")
+    elif status != 200:
+        raise Refused(f"live {CONFIG_KEY} returned HTTP {status}: {hint}")
+    else:
         try:
             cfg = json.loads(body)
-        except ValueError:
-            cfg = None
+        except ValueError as e:
+            raise Refused(f"live {CONFIG_KEY} is not valid JSON ({e}): {hint}")
+        if not isinstance(cfg, dict):
+            raise Refused(f"live {CONFIG_KEY} is not a JSON object: {hint}")
+    live_out: list[tuple[str, str, str]] = []
+    if cfg is not None:
+        if cfg.get("release") is not None and not isinstance(cfg.get("release"), dict):
+            raise Refused(f"live {CONFIG_KEY}: release must be an object: {hint}")
+        raw_releases = cfg.get("releases")
+        if raw_releases is not None and (not isinstance(raw_releases, list) or any(not isinstance(e, dict) for e in raw_releases)):
+            raise Refused(f"live {CONFIG_KEY}: releases must be an array of objects: {hint}")
         seen_ids: set[str] = set()
         for label, rel in config_pointers(cfg):
-            if release_pointer_problems(rel, label=label) or rel["id"] in seen_ids:
+            errs = release_pointer_problems(rel, label=label)
+            if errs:
+                raise Refused(f"live {label} pointer is invalid ({'; '.join(errs)}): {hint}")
+            if rel["id"] in seen_ids:
                 continue
             seen_ids.add(rel["id"])
-            s2, _, doc_bytes = get(f"{public_base}/{rel['path']}?cb={random.getrandbits(32):x}")
-            if s2 == 200:
-                try:
-                    doc = json.loads(doc_bytes)
-                    live_out.append((f"live release {rel['id']}", doc["detector"]["sha256"], doc["recognizer"]["sha256"]))
-                except (ValueError, KeyError, TypeError):
-                    pass
+            s2, h2, doc_bytes = get(f"{public_base}/{rel['path']}?cb={random.getrandbits(32):x}")
+            if s2 == 0:
+                raise Refused(f"could not read live {label} ({rel['path']}: {h2.get('x-error', 'network error')}): {hint}")
+            if s2 != 200:
+                raise Refused(f"live {label} ({rel['path']}) returned HTTP {s2}: {hint}")
+            try:
+                doc = json.loads(doc_bytes)
+                det_sha, rec_sha = doc["detector"]["sha256"], doc["recognizer"]["sha256"]
+            except (ValueError, KeyError, TypeError) as e:
+                raise Refused(f"live {label} ({rel['path']}) is not a valid release document ({e}): {hint}")
+            if not isinstance(det_sha, str) or not isinstance(rec_sha, str):
+                raise Refused(f"live {label} ({rel['path']}) has invalid model sha256 fields: {hint}")
+            live_out.append((f"live release {rel['id']}", det_sha, rec_sha))
     if live_out:
         return live_out
     out = []
@@ -1409,10 +1451,11 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
     problems = runtime_problems(lr.doc, min_v, max_v, runtimes)
     if problems:
         raise Refused("; ".join(problems))
-    changed = [label for label, d, r in live_models(t.public_base, runtimes, min_v, max_v, get=get)
-               if (d, r) != (lr.doc["detector"]["sha256"], lr.doc["recognizer"]["sha256"])]
-    if changed and not args.sessions:
-        raise Refused(f"the models differ from {', '.join(changed)}: re-run with --sessions (both ONNX Runtime sessions in Node)")
+    if not args.sessions:
+        changed = [label for label, d, r in live_models(t.public_base, runtimes, min_v, max_v, get=get)
+                   if (d, r) != (lr.doc["detector"]["sha256"], lr.doc["recognizer"]["sha256"])]
+        if changed:
+            raise Refused(f"the models differ from {', '.join(changed)}: re-run with --sessions (both ONNX Runtime sessions in Node)")
     local = node(["--dir", str(Path(args.release)), "--expect-id", lr.id, *(["--sessions"] if args.sessions else [])])
     if not local.get("ok"):
         raise Refused(f"the runtime's own check refused the release: {local.get('reason')}")
@@ -3807,6 +3850,69 @@ def selftest_releases(refused) -> None:
             assert vl_v20(get=lambda *a, **k: v20_get(*a, **k, range_status=200)) > 0, "HTTP 200 instead of 206 Range fails"
             assert vl_v20(get=lambda *a, **k: v20_get(*a, **k, range_cors=False)) > 0, "missing CORS on 206 Range fails"
             assert vl_v20(get=lambda *a, **k: v20_get(*a, **k, bad_magic=True)) > 0, "bad CVSPAT magic fails"
+
+            # live_models refuses unreadable/failed live config or release documents instead of silently falling back
+            assert len(live_models("https://cdn.example.org", same_models, "0.3.0", None,
+                                   get=lambda u, **k: (404, {}, b""))) == 1, "404 live config falls back to bundled models"
+            for bad_cfg_get, why in (
+                (lambda u, **k: (0, {"x-error": "URLError: timed out"}, b""), "network error reading live config"),
+                (lambda u, **k: (503, {}, b""), "HTTP 503 reading live config"),
+                (lambda u, **k: (200, {}, b"{not json"), "invalid JSON live config"),
+                (lambda u, **k: (200, {}, b"[]"), "non-object live config"),
+                (lambda u, **k: (200, {}, json.dumps({**cfg, "release": "bad"}).encode()), "malformed release pointer"),
+                (lambda u, **k: (200, {}, json.dumps({**cfg, "releases": "bad"}).encode()), "malformed releases field"),
+                (lambda u, **k: (200, {}, json.dumps({**cfg, "release": {**ptr, "sha256": "nope"}}).encode()), "invalid live pointer"),
+            ):
+                assert refused(lambda g=bad_cfg_get: live_models("https://cdn.example.org", same_models, "0.3.0", None, get=g)), why
+            # Live config has a pointer, but fetching its release document fails or is malformed
+            for bad_rel_res, why in (
+                ((0, {"x-error": "TimeoutError: read timed out"}, b""), "network error reading live release"),
+                ((500, {}, b""), "HTTP 500 reading live release"),
+                ((200, {}, b"{not json"), "invalid JSON live release"),
+                ((200, {}, json.dumps({"detector": {}}).encode()), "missing sha256 in live release"),
+            ):
+                bad_rel_get = lambda u, r=bad_rel_res, **k: (200, {}, json.dumps(both_doc).encode()) if u.split("?")[0].endswith(CONFIG_KEY) else r
+                assert refused(lambda g=bad_rel_get: live_models("https://cdn.example.org", same_models, "0.3.0", None, get=g)), why
+            # publish_release refuses without --sessions when live_models fails, and proceeds with --sessions
+            net_err_get = lambda u, **k: (0, {"x-error": "URLError: connection reset"}, b"")
+            assert refused(lambda: publish_release(sp_no_cfg, tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
+                                                   get=net_err_get, runtimes=same_models)), "network error blocks publish without --sessions"
+            assert publish_release(SimpleNamespace(**{**vars(sp_no_cfg), "sessions": True}), tgt, s3=FakeS3(), node=node_ok,
+                                   log=lambda _: None, get=net_err_get, runtimes=same_models) == 0, "--sessions bypasses live_models"
+
+            # CORS HEAD probe reports network errors and HTTP failures distinctly from missing CORS headers
+            def head_err_get(url, origin=None, method="GET", headers=None, err_res=(0, {"x-error": "TimeoutError: timed out"}, b"")):
+                if method == "HEAD" and origin:
+                    return err_res
+                return fake_get(url, origin=origin, method=method, headers=headers)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert verify_release_live("https://cdn.example.org", get=head_err_get, node=node_ok, extension_ids=["e" * 32]) > 0
+            out_txt = buf.getvalue()
+            assert "CORS probe for chrome-extension://" in out_txt and "TimeoutError: timed out" in out_txt and "no CORS header" not in out_txt, out_txt
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert verify_release_live("https://cdn.example.org",
+                                           get=lambda *a, **k: head_err_get(*a, **k, err_res=(503, {}, b"")),
+                                           node=node_ok, extension_ids=["e" * 32]) > 0
+            out_txt = buf.getvalue()
+            assert "CORS probe for chrome-extension://" in out_txt and "returned HTTP 503" in out_txt and "no CORS header" not in out_txt, out_txt
+
+            # Spatial index HEAD CORS probe reports network error distinctly from missing CORS header
+            def sp_cors_err_get(url, origin=None, method="GET", headers=None):
+                path = url.split("cdn.example.org/", 1)[1].split("?")[0]
+                if method == "HEAD" and path.endswith("spatial.bin") and origin == f"chrome-extension://{'f' * 32}":
+                    return 0, {"x-error": "OSError: connection reset"}, b""
+                return v20_get(url, origin=origin, method=method, headers=headers)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert verify_release_live(
+                    "https://cdn.example.org", candidate=rid_v20, expect_sha=t1_ptr["sha256"],
+                    get=sp_cors_err_get, node=v20_node, extension_ids=["e" * 32, "f" * 32], spatial=t1_ptr["spatial"],
+                ) > 0
+            out_txt = buf.getvalue()
+            assert "CORS probe for chrome-extension://" in out_txt and "OSError: connection reset" in out_txt and "no CORS header" not in out_txt, out_txt
 
 
 if __name__ == "__main__":
