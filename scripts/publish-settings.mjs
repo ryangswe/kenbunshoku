@@ -31,26 +31,44 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const CONFIG = join(root, "cdn", "config.json");
 
 /**
- * Why cdn/config.json must not be published over the live file because of its release pointer, or
- * null. Card updates move the pointer on the CDN and main's copy catches up in the next release pull
- * request (an owner decision), so a copy whose `release` block differs from the live one is behind,
- * and publishing it would move installs to another release. (`opcdn.py publish --config` refuses
- * the same, a dropped or changed language, an undone live `namesOnly: true` or `geometric: false`,
- * and pictures moved back from the live WebP copies too; rollbacks pass it `--replace-live`.) A
- * live file that is not JSON (live null) is replaced, so it is not compared.
+ * Why cdn/config.json must not be published over the live file because of its release pointers, or
+ * null. Card updates move the pointer(s) on the CDN and main's copy catches up in the next release
+ * pull request (an owner decision), so a copy whose `release` or `releases` block differs from the
+ * live one is behind, and publishing it would move installs to another release or wipe `releases[]`.
+ * (`opcdn.py publish --config` refuses the same, a dropped or changed language, an undone live
+ * `namesOnly: true` or `geometric: false`, and pictures moved back from the live WebP copies too;
+ * rollbacks pass it `--replace-live`.) A live file that is not JSON (live null) is replaced, so it
+ * is not compared.
  */
 export function releaseProblem(live, local) {
   if (live === null || live === undefined) return null;
-  if (JSON.stringify(live.release) === JSON.stringify(local?.release)) return null;
   const name = (r) => (r && typeof r === "object" && typeof r.id === "string" ? r.id : "none");
-  const mine = name(local?.release);
-  const theirs = name(live.release);
-  const what =
-    mine === theirs
-      ? `cdn/config.json's release block differs from the live one (both name release ${mine})`
-      : `cdn/config.json names release ${mine}, but the live settings file names ${theirs}`;
+  const listName = (rs) =>
+    rs === null || rs === undefined ? "none" : Array.isArray(rs) ? `[${rs.map(name).join(", ")}]` : "malformed";
+  const diffs = [];
+  if (JSON.stringify(live.release ?? null) !== JSON.stringify(local?.release ?? null)) {
+    const mine = name(local?.release);
+    const theirs = name(live.release);
+    diffs.push(
+      mine === theirs
+        ? `cdn/config.json's release block differs from the live one (both name release ${mine})`
+        : `cdn/config.json names release ${mine}, but the live settings file names ${theirs}`,
+    );
+  }
+  const liveReleases = live.releases ?? null;
+  const localReleases = local?.releases ?? null;
+  if (JSON.stringify(liveReleases) !== JSON.stringify(localReleases)) {
+    const mine = listName(localReleases);
+    const theirs = listName(liveReleases);
+    diffs.push(
+      mine === theirs
+        ? `cdn/config.json's releases block differs from the live one (both name ${mine})`
+        : `cdn/config.json's releases block is ${mine}, but the live settings file has ${theirs}`,
+    );
+  }
+  if (diffs.length === 0) return null;
   return (
-    `${what}. Card updates change the live settings file on the CDN only, so this copy is behind. ` +
+    `${diffs.join("; ")}. Card updates change the live settings file on the CDN only, so this copy is behind. ` +
     "Bring cdn/config.json up to the live file (everything but the update notice) in a pull request " +
     "first, as the release pull request does, then run this again"
   );

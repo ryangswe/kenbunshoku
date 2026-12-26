@@ -331,6 +331,7 @@ def validate_config(cfg: object, public_base: Optional[str], warnings: Optional[
         for e in link_errs:
             (errs if "another project" in e else warn).append(e)
     errs += release_pointer_problems(cfg.get("release"))
+    errs += releases_pointer_problems(cfg.get("releases"))
     errs += localized_art_problems(cfg.get("localizedArt"), public_base)
     return errs
 
@@ -663,36 +664,69 @@ def version_tuple(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in v.split("."))
 
 
-def release_pointer_problems(rel: object) -> list[str]:
-    """The config's `release` field (SETTINGS.md, schema 1, additive). The extension ignores a
-    malformed one (and loads its bundled release); refused here so that it is never published."""
+def release_pointer_problems(rel: object, label: str = "release") -> list[str]:
+    """One release pointer (`release` or an entry of `releases[]`, SETTINGS.md, schema 1, additive).
+    The extension ignores a malformed singular one (and loads its bundled release); refused here so
+    that it is never published."""
     if rel is None:
         return []
     if not isinstance(rel, dict):
-        return ["config: release must be an object or null"]
+        return [f"config: {label} must be an object or null"]
     errs = []
     rid = rel.get("id")
     if not isinstance(rid, str) or not RELEASE_ID.match(rid):
-        errs.append("config: release.id must be 16 lowercase hex digits")
+        errs.append(f"config: {label}.id must be 16 lowercase hex digits")
     elif rel.get("path") != f"{RELEASES_PREFIX}{rid}/release.json":
-        errs.append(f"config: release.path must be exactly {RELEASES_PREFIX}{rid}/release.json")
+        errs.append(f"config: {label}.path must be exactly {RELEASES_PREFIX}{rid}/release.json")
     if not isinstance(rel.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", rel["sha256"]):
-        errs.append("config: release.sha256 must be 64 lowercase hex digits")
+        errs.append(f"config: {label}.sha256 must be 64 lowercase hex digits")
     if not isinstance(rel.get("minimumExtensionVersion"), str) or not VERSION_RE.match(rel["minimumExtensionVersion"]):
-        errs.append("config: release.minimumExtensionVersion is required, x.y.z")
+        errs.append(f"config: {label}.minimumExtensionVersion is required, x.y.z")
     if "maximumExtensionVersion" in rel and (not isinstance(rel["maximumExtensionVersion"], str) or not VERSION_RE.match(rel["maximumExtensionVersion"])):
-        errs.append("config: release.maximumExtensionVersion must be x.y.z (or left out)")
+        errs.append(f"config: {label}.maximumExtensionVersion must be x.y.z (or left out)")
     geo = rel.get("geometric")
     if geo is not None:
         if not isinstance(geo, dict):
-            errs.append("config: release.geometric must be an object (or left out)")
+            errs.append(f"config: {label}.geometric must be an object (or left out)")
         else:
             if isinstance(rid, str) and geo.get("path") != f"{RELEASES_PREFIX}{rid}/geometric.json":
-                errs.append(f"config: release.geometric.path must be exactly {RELEASES_PREFIX}{rid}/geometric.json")
+                errs.append(f"config: {label}.geometric.path must be exactly {RELEASES_PREFIX}{rid}/geometric.json")
             for k in ("sha256", "manifestSha256"):
                 if not isinstance(geo.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", geo[k]):
-                    errs.append(f"config: release.geometric.{k} must be 64 lowercase hex digits")
+                    errs.append(f"config: {label}.geometric.{k} must be 64 lowercase hex digits")
     return errs
+
+
+def releases_pointer_problems(rels: object) -> list[str]:
+    """The config's optional version-targeted `releases[]` field (parsePointers). A non-array value
+    knocks all newer installs back to their bundled release without falling back to `release`, and
+    malformed entries must never be published."""
+    if rels is None:
+        return []
+    if not isinstance(rels, list):
+        return ["config: releases must be an array of release pointers (or absent)"]
+    errs: list[str] = []
+    for i, entry in enumerate(rels):
+        if not isinstance(entry, dict):
+            errs.append(f"config: releases[{i}] must be an object")
+        else:
+            errs += release_pointer_problems(entry, label=f"releases[{i}]")
+    return errs
+
+
+def config_pointers(cfg: object) -> list[tuple[str, dict]]:
+    """Every release pointer named by a config.json: the singular `release` and each entry of
+    `releases[]`, as `(label, pointer)` pairs in order."""
+    if not isinstance(cfg, dict):
+        return []
+    out: list[tuple[str, dict]] = []
+    if isinstance(cfg.get("release"), dict):
+        out.append(("release", cfg["release"]))
+    if isinstance(cfg.get("releases"), list):
+        for i, entry in enumerate(cfg["releases"]):
+            if isinstance(entry, dict):
+                out.append((f"releases[{i}]", entry))
+    return out
 
 
 def geo_index_key(settings: object, public_base: str) -> str:
@@ -954,8 +988,9 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
                         sessions: bool = False, expect_sha: Optional[str] = None, extension_ids: Optional[list[str]] = None,
                         get=None, node=node_verify, config_url: Optional[str] = None,
                         expect_files: Optional[dict[str, str]] = None, geometric: Optional[dict] = None) -> int:
-    """verify-release-live (SETTINGS.md): the pointer (or a candidate id), its document, the
-    runtime's own checks over https, and every file's headers. Returns failures."""
+    """verify-release-live (SETTINGS.md): every pointer in config.json (`release` and `releases[]`,
+    or a single candidate id), its document, the runtime's own checks over https, and every file's
+    headers. Returns failures."""
     get = get or http_get
     bad = 0
 
@@ -965,132 +1000,171 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
         print(f"FAIL {msg}")
 
     bust = f"cb={random.getrandbits(32):x}"
-    pointer = None
+    ids = extension_ids if extension_ids is not None else [x.strip() for x in os.environ.get("OPCDN_EXTENSION_IDS", "").split(",") if x.strip()]
+
+    def verify_one(rid: str, want_doc_sha: Optional[str], geo: Optional[dict],
+                   files_sha: Optional[dict[str, str]] = None) -> None:
+        before = bad
+        doc_url = f"{public_base}/{RELEASES_PREFIX}{rid}/release.json"
+        status, h, doc_bytes = get(f"{doc_url}?{bust}")
+        if status != 200:
+            fail(f"release.json: HTTP {status}")
+            return
+        sha = hashlib.sha256(doc_bytes).hexdigest()
+        if want_doc_sha and sha != want_doc_sha:
+            fail(f"release.json: sha256 {sha} is not the pointer's {want_doc_sha}")
+        result = node(["--url", doc_url, "--expect-id", rid, *(["--sessions"] if sessions else [])])
+        if not result.get("ok"):
+            fail(f"runtime check: {result.get('reason')}")
+        else:
+            print(f"ok   runtime check: release {result['id']}, bank {result['bankEntries']} entries / {result['bankCards']} cards, "
+                  f"catalog {result['catalogCards']} cards, sessions {result['sessions']}")
+        try:
+            doc = json.loads(doc_bytes)
+        except ValueError:
+            fail("release.json: not valid JSON")
+            return
+        if not ids:
+            fail("OPCDN_EXTENSION_IDS is not set: the CORS check needs each real extension id (store and unpacked)")
+        checks = [("release.json", "application/json", sha)] + [(r["path"], "application/octet-stream" if r["path"].endswith(".onnx") else "application/json", r["sha256"]) for r in pinned_refs(doc)]
+        checks += [(name, ctype, (files_sha or {}).get(name)) for name, ctype in LEGAL_TYPES.items()]
+        if geo:
+            checks.append(("geometric.json", "application/json", geo.get("sha256")))
+        bodies: dict[str, bytes] = {}
+        for name, ctype, want_sha in checks:
+            url = f"{public_base}/{RELEASES_PREFIX}{rid}/{name}"
+            status, h, data = get(f"{url}?{bust}", origin=f"chrome-extension://{ids[0]}" if ids else None)
+            if status != 200:
+                fail(f"{name}: HTTP {status}")
+                continue
+            problems = []
+            if want_sha and hashlib.sha256(data).hexdigest() != want_sha:
+                problems.append("sha256 differs from the release document")
+            if h.get("content-type") != ctype:
+                problems.append(f"content-type {h.get('content-type')!r}, want {ctype!r}")
+            if h.get("cache-control") != RELEASE_CACHE:
+                problems.append(f"cache-control {h.get('cache-control')!r}, want {RELEASE_CACHE!r}")
+            if nel_problem(h):
+                problems.append(nel_problem(h))
+            for ext in ids:
+                origin = f"chrome-extension://{ext}"
+                _, ch, _ = get(f"{url}?{bust}", origin=origin, method="HEAD")
+                if ch.get("access-control-allow-origin") not in ("*", origin):
+                    problems.append(f"no CORS header for {origin}")
+            if problems:
+                fail(f"{name}: " + "; ".join(problems))
+                continue
+            bodies[name] = data
+            note = ""
+            if ctype == "application/json":
+                # A GET: a CDN may leave content-encoding off a HEAD answer. The body is not decoded or used.
+                _, eh, _ = get(f"{url}?{bust}", headers={"Accept-Encoding": "gzip, br, zstd"})
+                enc = eh.get("content-encoding")
+                note = f", content-encoding {enc}" if enc else ", WARNING: served uncompressed"
+            print(f"ok   {name}: {len(data)} bytes{note}")
+        if geo and "geometric.json" in bodies:
+            try:
+                key = geo_index_key(json.loads(bodies["geometric.json"]), public_base)
+                status, h, mbytes = get(f"{public_base}/{key}?{bust}")
+                if status != 200:
+                    fail(f"geometric index {key}: HTTP {status}")
+                elif hashlib.sha256(mbytes).hexdigest() != geo.get("manifestSha256"):
+                    fail(f"geometric index {key}: sha256 is not the pointer's manifestSha256")
+                else:
+                    m = json.loads(mbytes)
+                    gp = geo_binding_problems(m, doc.get("bank"))
+                    bank_name = (doc.get("bank") or {}).get("path")
+                    cover = geo_cover_problem(m, bodies[bank_name]) if bank_name in bodies else "the bank was not fetched"
+                    for p in gp + ([cover] if cover else []):
+                        fail(f"geometric index {key}: {p}")
+                    if not gp and not cover:
+                        print(f"ok   geometric index {key}: bound to the release's bank, {len(m.get('cards', []))} cards")
+            except (Refused, json.JSONDecodeError) as e:
+                fail(f"geometric.json: {e}")
+        elif not geo:
+            print("note: no geometric pointer: installs run this release with the geometric stage off")
+        delta = bad - before
+        print(f"verify-release-live {rid}: " + ("all checks passed" if not delta else f"{delta} failure(s)"))
+
     if candidate:
         if not RELEASE_ID.match(candidate):
             fail(f"--candidate {candidate!r} is not a 16-hex id")
             return bad
-        rid = candidate
-    else:
-        url = config_url or f"{public_base}/{CONFIG_KEY}"
-        status, h, body = get(f"{url}{'&' if '?' in url else '?'}{bust}")
-        if status == 0:
-            err = h.get("x-error", "")
-            hint = " This Python trusts no certificate authority: run it from cdn/.venv (README), or pip install certifi." if "CERTIFICATE" in err.upper() else ""
-            fail(f"config.json: no answer ({err}).{hint}")
-            return bad
-        if status != 200:
-            fail(f"config.json: HTTP {status}")
-            return bad
-        cfg = json.loads(body)
-        pointer = cfg.get("release")
-        if pointer is None:
-            if expect_id:
-                fail(f"config.json has no release pointer, and {expect_id} was expected")
-                return bad
-            print("ok   config.json: no release pointer (installs run their bundled release)")
-            return 0
-        errs = release_pointer_problems(pointer)
-        for e in errs:
-            fail(e)
-        if errs:
-            return bad
-        rid = pointer["id"]
-        expect_sha = pointer["sha256"]
-        geometric = pointer.get("geometric")
-    if expect_id and rid != expect_id:
-        fail(f"release {rid} is not the expected {expect_id}")
-    doc_url = f"{public_base}/{RELEASES_PREFIX}{rid}/release.json"
-    status, h, doc_bytes = get(f"{doc_url}?{bust}")
-    if status != 200:
-        fail(f"release.json: HTTP {status}")
+        if expect_id and candidate != expect_id:
+            fail(f"release {candidate} is not the expected {expect_id}")
+        verify_one(candidate, expect_sha, geometric, expect_files)
         return bad
-    sha = hashlib.sha256(doc_bytes).hexdigest()
-    if expect_sha and sha != expect_sha:
-        fail(f"release.json: sha256 {sha} is not the pointer's {expect_sha}")
-    result = node(["--url", doc_url, "--expect-id", rid, *(["--sessions"] if sessions else [])])
-    if not result.get("ok"):
-        fail(f"runtime check: {result.get('reason')}")
-    else:
-        print(f"ok   runtime check: release {result['id']}, bank {result['bankEntries']} entries / {result['bankCards']} cards, "
-              f"catalog {result['catalogCards']} cards, sessions {result['sessions']}")
-    doc = json.loads(doc_bytes)
-    ids = extension_ids if extension_ids is not None else [x.strip() for x in os.environ.get("OPCDN_EXTENSION_IDS", "").split(",") if x.strip()]
-    if not ids:
-        fail("OPCDN_EXTENSION_IDS is not set: the CORS check needs each real extension id (store and unpacked)")
-    checks = [(f"release.json", "application/json", sha)] + [(r["path"], "application/octet-stream" if r["path"].endswith(".onnx") else "application/json", r["sha256"]) for r in pinned_refs(doc)]
-    checks += [(name, ctype, (expect_files or {}).get(name)) for name, ctype in LEGAL_TYPES.items()]
-    if geometric:
-        checks.append(("geometric.json", "application/json", geometric.get("sha256")))
-    bodies: dict[str, bytes] = {}
-    for name, ctype, want_sha in checks:
-        url = f"{public_base}/{RELEASES_PREFIX}{rid}/{name}"
-        status, h, data = get(f"{url}?{bust}", origin=f"chrome-extension://{ids[0]}" if ids else None)
-        if status != 200:
-            fail(f"{name}: HTTP {status}")
-            continue
-        problems = []
-        if want_sha and hashlib.sha256(data).hexdigest() != want_sha:
-            problems.append("sha256 differs from the release document")
-        if h.get("content-type") != ctype:
-            problems.append(f"content-type {h.get('content-type')!r}, want {ctype!r}")
-        if h.get("cache-control") != RELEASE_CACHE:
-            problems.append(f"cache-control {h.get('cache-control')!r}, want {RELEASE_CACHE!r}")
-        if nel_problem(h):
-            problems.append(nel_problem(h))
-        for ext in ids:
-            origin = f"chrome-extension://{ext}"
-            _, ch, _ = get(f"{url}?{bust}", origin=origin, method="HEAD")
-            if ch.get("access-control-allow-origin") not in ("*", origin):
-                problems.append(f"no CORS header for {origin}")
-        if problems:
-            fail(f"{name}: " + "; ".join(problems))
-            continue
-        bodies[name] = data
-        note = ""
-        if ctype == "application/json":
-            # A GET: a CDN may leave content-encoding off a HEAD answer. The body is not decoded or used.
-            _, eh, _ = get(f"{url}?{bust}", headers={"Accept-Encoding": "gzip, br, zstd"})
-            enc = eh.get("content-encoding")
-            note = f", content-encoding {enc}" if enc else ", WARNING: served uncompressed"
-        print(f"ok   {name}: {len(data)} bytes{note}")
-    if geometric and "geometric.json" in bodies:
-        try:
-            key = geo_index_key(json.loads(bodies["geometric.json"]), public_base)
-            status, h, mbytes = get(f"{public_base}/{key}?{bust}")
-            if status != 200:
-                fail(f"geometric index {key}: HTTP {status}")
-            elif hashlib.sha256(mbytes).hexdigest() != geometric.get("manifestSha256"):
-                fail(f"geometric index {key}: sha256 is not the pointer's manifestSha256")
-            else:
-                m = json.loads(mbytes)
-                gp = geo_binding_problems(m, doc.get("bank"))
-                bank_name = (doc.get("bank") or {}).get("path")
-                cover = geo_cover_problem(m, bodies[bank_name]) if bank_name in bodies else "the bank was not fetched"
-                for p in gp + ([cover] if cover else []):
-                    fail(f"geometric index {key}: {p}")
-                if not gp and not cover:
-                    print(f"ok   geometric index {key}: bound to the release's bank, {len(m.get('cards', []))} cards")
-        except (Refused, json.JSONDecodeError) as e:
-            fail(f"geometric.json: {e}")
-    elif not geometric:
-        print("note: no geometric pointer: installs run this release with the geometric stage off")
-    print(f"verify-release-live {rid}: " + ("all checks passed" if not bad else f"{bad} failure(s)"))
+
+    url = config_url or f"{public_base}/{CONFIG_KEY}"
+    status, h, body = get(f"{url}{'&' if '?' in url else '?'}{bust}")
+    if status == 0:
+        err = h.get("x-error", "")
+        hint = " This Python trusts no certificate authority: run it from cdn/.venv (README), or pip install certifi." if "CERTIFICATE" in err.upper() else ""
+        fail(f"config.json: no answer ({err}).{hint}")
+        return bad
+    if status != 200:
+        fail(f"config.json: HTTP {status}")
+        return bad
+    try:
+        cfg = json.loads(body)
+    except ValueError:
+        fail("config.json: not valid JSON")
+        return bad
+    if not isinstance(cfg, dict):
+        fail("config.json: not a JSON object")
+        return bad
+    errs = release_pointer_problems(cfg.get("release")) + releases_pointer_problems(cfg.get("releases"))
+    for e in errs:
+        fail(e)
+    if errs:
+        return bad
+    pointers = config_pointers(cfg)
+    if not pointers:
+        if expect_id:
+            fail(f"config.json has no release pointer, and {expect_id} was expected")
+            return bad
+        print("ok   config.json: no release pointer (installs run their bundled release)")
+        return 0
+    if expect_id and not any(p["id"] == expect_id for _, p in pointers):
+        if len(pointers) == 1:
+            fail(f"release {pointers[0][1]['id']} is not the expected {expect_id}")
+        else:
+            fail(f"config.json names releases {', '.join(p['id'] for _, p in pointers)}, none is the expected {expect_id}")
+    for label, ptr in pointers:
+        if len(pointers) > 1:
+            print(f"-- {label}: release {ptr['id']}")
+        verify_one(ptr["id"], ptr["sha256"], ptr.get("geometric"))
+    if len(pointers) > 1:
+        print(f"verify-release-live ({len(pointers)} pointers): " + ("all checks passed" if not bad else f"{bad} failure(s)"))
     return bad
 
 
 def live_models(public_base: str, runtimes: dict, min_v: str, max_v: Optional[str], get=None) -> list[tuple[str, str, str]]:
-    """The models installs run now: the live pointer's release, else the release bundled in each
-    extension version the new pointer would reach (cdn/RUNTIMES.json). (label, detector sha256,
-    recognizer sha256) each."""
+    """The models installs run now: every valid live pointer's release (`release` and `releases[]`),
+    else the release bundled in each extension version the new pointer would reach (cdn/RUNTIMES.json).
+    (label, detector sha256, recognizer sha256) each."""
     get = get or http_get
     status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
-    rel = json.loads(body).get("release") if status == 200 else None
-    if rel and not release_pointer_problems(rel):
-        s2, _, doc_bytes = get(f"{public_base}/{rel['path']}?cb={random.getrandbits(32):x}")
-        if s2 == 200:
-            doc = json.loads(doc_bytes)
-            return [(f"live release {rel['id']}", doc["detector"]["sha256"], doc["recognizer"]["sha256"])]
+    live_out: list[tuple[str, str, str]] = []
+    if status == 200:
+        try:
+            cfg = json.loads(body)
+        except ValueError:
+            cfg = None
+        seen_ids: set[str] = set()
+        for label, rel in config_pointers(cfg):
+            if release_pointer_problems(rel, label=label) or rel["id"] in seen_ids:
+                continue
+            seen_ids.add(rel["id"])
+            s2, _, doc_bytes = get(f"{public_base}/{rel['path']}?cb={random.getrandbits(32):x}")
+            if s2 == 200:
+                try:
+                    doc = json.loads(doc_bytes)
+                    live_out.append((f"live release {rel['id']}", doc["detector"]["sha256"], doc["recognizer"]["sha256"]))
+                except (ValueError, KeyError, TypeError):
+                    pass
+    if live_out:
+        return live_out
     out = []
     for v, row in runtimes.items():
         if not VERSION_RE.match(v) or version_tuple(v) < version_tuple(min_v) or (max_v and version_tuple(v) >= version_tuple(max_v)):
@@ -1177,10 +1251,17 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
         log("note: no --geometric: installs would run this release with the geometric stage off")
     block = pointer_block(lr, min_v, max_v, geo_sha)
     config = planned_config(args, lr, block, t.public_base)
-    if config is not None and not getattr(args, "replace_live", False):  # the rest of the file must not be behind the live one
-        problem = live_config_gate(t.public_base, json.loads(config), get=get, check_release=False)
-        if problem:
-            raise Refused(problem)
+    if config is not None:
+        cfg_doc = json.loads(config)
+        if not getattr(args, "replace_live", False):  # the rest of the file must not be behind the live one
+            problem = live_config_gate(t.public_base, cfg_doc, get=get, check_release=False)
+            if problem:
+                raise Refused(problem)
+        other_releases = [p for p in (cfg_doc.get("releases") or []) if p != block]
+        if other_releases:
+            problem = pointer_gate(t.public_base, {"releases": other_releases}, get=get, runtimes=runtimes, verify_live=verify_live)
+            if problem:
+                raise Refused(problem)
     files = lr.pinned + lr.legal + ([lr.geometric] if lr.geometric else []) + [lr.doc_file]
     todo, there = remote_state(s3, t.bucket, files, args.fix_metadata)
     index = read_release_index(s3, t.bucket)
@@ -1217,26 +1298,55 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
     return 1 if verify(t.public_base, 4) or copy_failed else 0
 
 
-def pointer_gate(public_base: str, rel: dict, get=None, runtimes: Optional[dict] = None, verify_live=None) -> Optional[str]:
-    """`publish --config` with a pointer: why it may not go out, or None. The same pointer as the live
-    config's needs no new check (an emergency `namesOnly` must not wait on it); a new one must verify
+def pointer_gate(public_base: str, target: dict, get=None, runtimes: Optional[dict] = None, verify_live=None) -> Optional[str]:
+    """`publish --config` with `release` and/or `releases[]` (or a single pointer dict): why it may
+    not go out, or None. Any pointer identical to one already live in `config.json` needs no new
+    check (an emergency `namesOnly` must not wait on it); every new or changed pointer must verify
     live and be loadable by every extension version it reaches."""
+    if not isinstance(target, dict):
+        return None
+    if "release" in target or "releases" in target or "schemaVersion" in target:
+        pointers = config_pointers(target)
+    else:
+        pointers = [("release", target)]
+    if not pointers:
+        return None
     get = get or http_get
     status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
-    if status == 200 and json.loads(body).get("release") == rel:
-        print(f"note: the pointer is the live one ({rel['id']}); not checked again")
-        return None
-    # Cache-busted: never leave a cached 404 at the edge under a release's real URL.
-    s2, _, doc_bytes = get(f"{public_base}/{rel['path']}?cb={random.getrandbits(32):x}")
-    if s2 != 200:
-        return f"release {rel['id']}: its document is not on the CDN (HTTP {s2})"
-    runtimes = runtimes if runtimes is not None else json.loads(RUNTIMES_PATH.read_text())
-    problems = runtime_problems(json.loads(doc_bytes), rel["minimumExtensionVersion"], rel.get("maximumExtensionVersion"), runtimes)
-    if problems:
-        return "; ".join(problems)
-    if (verify_live or verify_release_live)(public_base, candidate=rel["id"], expect_sha=rel["sha256"], geometric=rel.get("geometric")):
-        return f"config.json points at release {rel['id']}, which does not verify live"
-    return None
+    live_cfg: Optional[dict] = None
+    if status == 200:
+        try:
+            parsed = json.loads(body)
+            if isinstance(parsed, dict):
+                live_cfg = parsed
+        except ValueError:
+            live_cfg = None
+    live_ptrs = [p for _, p in config_pointers(live_cfg)] if live_cfg is not None else []
+    problems: list[str] = []
+    loaded_runtimes = runtimes
+    for label, rel in pointers:
+        if rel in live_ptrs:
+            print(f"note: {label} pointer is already live ({rel['id']}); not checked again")
+            continue
+        # Cache-busted: never leave a cached 404 at the edge under a release's real URL.
+        s2, _, doc_bytes = get(f"{public_base}/{rel['path']}?cb={random.getrandbits(32):x}")
+        if s2 != 200:
+            problems.append(f"{label} ({rel['id']}): its document is not on the CDN (HTTP {s2})")
+            continue
+        try:
+            doc = json.loads(doc_bytes)
+        except ValueError:
+            problems.append(f"{label} ({rel['id']}): its document is not valid JSON")
+            continue
+        if loaded_runtimes is None:
+            loaded_runtimes = json.loads(RUNTIMES_PATH.read_text())
+        rt_problems = runtime_problems(doc, rel["minimumExtensionVersion"], rel.get("maximumExtensionVersion"), loaded_runtimes)
+        if rt_problems:
+            problems.extend(f"{label}: {p}" for p in rt_problems)
+            continue
+        if (verify_live or verify_release_live)(public_base, candidate=rel["id"], expect_sha=rel["sha256"], geometric=rel.get("geometric")):
+            problems.append(f"config.json {label} points at release {rel['id']}, which does not verify live")
+    return "; ".join(problems) if problems else None
 
 
 def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool = True) -> Optional[str]:
@@ -1245,14 +1355,15 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
     (`publish-release --set-pointer` writes the pointer, `publish-l10n` adds a language), and the
     repository's cdn/config.json only catches up in the next release pull request (an owner
     decision). Until then a copy of it is behind, and publishing it would move installs back to an
-    older release, drop a language, or undo an emergency `namesOnly` or `geometric: false`. So the
-    file's `release` block must equal the live one (not checked for publish-release, which sets it),
-    every live `localizedArt` entry must be in it unchanged (new languages may be added), a live
-    `namesOnly: true` must stay on, a live `geometric: false` must stay off, and a live primary on a
-    WebP generation must stay on that generation or a later one (an emergency `primary: null` or
+    older release, wipe or alter `releases[]`, drop a language, or undo an emergency `namesOnly` or
+    `geometric: false`. So the file's `release` block must equal the live one (not checked for
+    publish-release, which sets it), its `releases` block must equal the live one, every live
+    `localizedArt` entry must be in it unchanged (new languages may be added), a live `namesOnly:
+    true` must stay on, a live `geometric: false` must stay off, and a live primary on a WebP
+    generation must stay on that generation or a later one (an emergency `primary: null` or
     `namesOnly: true` file still goes through). A rollback, or a deliberate switch, passes
-    --replace-live. No live file (HTTP 404) or one that is not JSON has
-    nothing to keep, so it passes."""
+    --replace-live. No live file (HTTP 404) or one that is not JSON has nothing to keep, so it
+    passes."""
     get = get or http_get
     status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
     if status == 404:
@@ -1267,12 +1378,19 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
         return None
     problems = []
     name = lambda r: r.get("id", "?") if isinstance(r, dict) else "none"
+    list_name = lambda rs: "none" if rs is None else ("[" + ", ".join(name(r) for r in rs) + "]" if isinstance(rs, list) else "malformed")
     if check_release and live.get("release") != cfg.get("release"):
         lr, cr = live.get("release"), cfg.get("release")
         if name(lr) == name(cr):
             problems.append(f"its release block differs from the live one (both name release {name(cr)})")
         else:
             problems.append(f"it names release {name(cr)}, but the live file names {name(lr)}")
+    if live.get("releases") != cfg.get("releases"):
+        lrs, crs = live.get("releases"), cfg.get("releases")
+        if list_name(lrs) == list_name(crs):
+            problems.append(f"its releases block differs from the live one (both name {list_name(crs)})")
+        else:
+            problems.append(f"its releases block is {list_name(crs)}, but the live file has {list_name(lrs)}")
     mine = cfg.get("localizedArt") if isinstance(cfg.get("localizedArt"), dict) else {}
     for lang, entry in sorted((live.get("localizedArt") or {}).items()):
         if lang not in mine:
@@ -1976,7 +2094,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--geo-manifest-sha256", help="publish-release: the SHA-256 of that index's manifest")
     ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config, after config.json is uploaded")
     ap.add_argument("--replace-live", action="store_true",
-                    help="publish/publish-release --config: allow a release block, language entries, namesOnly, geometric or a WebP picture source that differ from the live config.json's (a rollback, or a deliberate switch)")
+                    help="publish/publish-release --config: allow release/releases blocks, language entries, namesOnly, geometric or a WebP picture source that differ from the live config.json's (a rollback, or a deliberate switch)")
     ap.add_argument("--sessions", action="store_true", help="also start the ONNX Runtime sessions in Node (a new model)")
     ap.add_argument("--candidate", help="verify-release-live: a release id on the CDN, without a pointer")
     ap.add_argument("--config-url", help="verify-release-live: read the pointer from this config.json")
@@ -2051,9 +2169,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             if problem:
                 raise Refused(problem + "; nothing written")
         # A pointer only ever moves to a folder that verifies live (this covers rollbacks too).
-        rel = json.loads(config).get("release") if config is not None else None
-        if rel and args.command == "publish":  # a dry run checks it too
-            problem = pointer_gate(t.public_base, rel)
+        cfg_doc = json.loads(config) if config is not None else None
+        if cfg_doc is not None and config_pointers(cfg_doc) and args.command == "publish":  # a dry run checks it too
+            problem = pointer_gate(t.public_base, cfg_doc)
             if problem:
                 raise Refused(problem + "; nothing written")
         # Likewise a language's list is named only once it is live with its SHA-256.
@@ -3050,8 +3168,181 @@ def selftest_releases(refused) -> None:
                     assert main(["publish", "--config", str(f), "--dry-run"]) == 3 and calls == ["live"], calls
                     calls.clear()
                     assert main(["publish", "--config", str(f), "--dry-run", "--replace-live"]) == 3 and calls == ["pointer"], calls
+                    # A config with only releases[] (no singular release) must still hit pointer_gate.
+                    calls.clear()
+                    releases_only = {k: v for k, v in json.loads(f.read_text()).items() if k != "release"}
+                    releases_only["releases"] = [ptr]
+                    f.write_text(json.dumps(releases_only))
+                    assert main(["publish", "--config", str(f), "--dry-run", "--replace-live"]) == 3 and calls == ["pointer"], calls
             finally:
                 globals().update(saved)
+
+            # releases[]: schema validation, live_config_gate, pointer_gate, verify_release_live, and live_models
+            rid2 = "1122334455667788"
+            d_alt_det = {**d, "id": rid2, "detector": {**refs["detector"], "sha256": hashlib.sha256(b"detector2-bytes").hexdigest(), "bytes": len(b"detector2-bytes")}}
+            d_alt_bytes = json.dumps(d_alt_det).encode()
+            ptr2 = {"id": rid2, "path": f"{RELEASES_PREFIX}{rid2}/release.json", "sha256": hashlib.sha256(d_alt_bytes).hexdigest(),
+                    "minimumExtensionVersion": "0.3.0"}
+            geo2 = {"path": f"{RELEASES_PREFIX}{rid2}/geometric.json", "sha256": "d" * 64, "manifestSha256": "e" * 64}
+
+            # 1. releases_pointer_problems & validate_config
+            assert releases_pointer_problems(None) == [] and releases_pointer_problems([]) == []
+            assert releases_pointer_problems([ptr, {**ptr2, "geometric": geo2}]) == []
+            assert validate_config({**cfg, "releases": [ptr, {**ptr2, "geometric": geo2}]}, None) == []
+            for bad_rels in ("not-an-array-riftsight", {}, 123, True, [None], ["bad"],
+                             [{"id": "BAD", "path": "../evil", "sha256": "nope"}],
+                             [ptr, {**ptr2, "path": "vision/releases/wrong/release.json"}],
+                             [ptr, {**ptr2, "geometric": {**geo2, "path": f"{RELEASES_PREFIX}{rid}/geometric.json"}}],
+                             [ptr, {k: v for k, v in ptr2.items() if k != "minimumExtensionVersion"}],
+                             [ptr, {**ptr2, "maximumExtensionVersion": "not-a-ver"}]):
+                assert releases_pointer_problems(bad_rels), bad_rels
+                assert validate_config({**cfg, "release": ptr, "releases": bad_rels}, None), bad_rels
+
+            # 2. live_config_gate protects releases[] (including check_release=False for publish-release)
+            with_rels = {**base_cfg, "releases": [ptr2]}
+            assert lcg(with_rels, with_rels) is None, "identical releases[] passes"
+            assert lcg(with_rels, {**with_rels, "namesOnly": True}) is None, "emergency namesOnly keeping releases[]"
+            assert f"releases block is none, but the live file has [{rid2}]" in lcg(with_rels, base_cfg), "dropping live releases[]"
+            assert f"releases block is [{rid2}], but the live file has none" in lcg(base_cfg, with_rels), "adding releases[] without --replace-live"
+            assert f"releases block is [{rid}], but the live file has [{rid2}]" in lcg(with_rels, {**base_cfg, "releases": [ptr]}), "changing releases[] id"
+            assert f"both name [{rid2}]" in lcg(with_rels, {**base_cfg, "releases": [{**ptr2, "sha256": "0" * 64}]}), "changing releases[] sha"
+            assert f"releases block is [], but the live file has [{rid2}]" in lcg(with_rels, {**base_cfg, "releases": []}), "emptying live releases[]"
+            assert f"releases block is none, but the live file has [{rid2}]" in live_config_gate(
+                "https://cdn.example.org", {**base_cfg, "release": other}, get=live_is(with_rels), check_release=False
+            ), "publish-release without --replace-live must not wipe live releases[]"
+            assert live_config_gate(
+                "https://cdn.example.org", {**with_rels, "release": other}, get=live_is(with_rels), check_release=False
+            ) is None, "publish-release keeping live releases[] passes"
+
+            # publish_release refuses dropping live releases[], and --replace-live still verifies new releases[]
+            cfg_file.write_text(json.dumps(cfg))
+            live_with_rels_same_models = lambda url, **k: (
+                (200, {}, json.dumps({**cfg, "releases": [ptr]}).encode()) if url.split("?")[0].endswith(CONFIG_KEY)
+                else fake_get(url, **k)
+            )
+            sp_dry = SimpleNamespace(**{**vars(args), "set_pointer": True, "dry_run": True})
+            assert refused(lambda: publish_release(sp_dry, tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
+                                                   get=live_with_rels_same_models, runtimes=same_models)), \
+                "publish-release refuses a local config that drops live releases[]"
+            cfg_file.write_text(json.dumps({**cfg, "releases": [ptr2]}))
+            assert refused(lambda: publish_release(SimpleNamespace(**{**vars(sp_dry), "replace_live": True}), tgt, s3=FakeS3(),
+                                                   node=node_ok, log=lambda _: None, get=no_pointer, runtimes=same_models,
+                                                   verify_live=lambda *a, **k: 0)), \
+                "publish-release --replace-live still refuses an unverified releases[] entry"
+            cfg_file.write_text(json.dumps(cfg))
+
+            # 3. pointer_gate checks every entry of releases[] alongside release
+            served2 = {
+                f"{RELEASES_PREFIX}{rid2}/release.json": ReleaseFile(f"{RELEASES_PREFIX}{rid2}/release.json", d_alt_bytes, hashlib.sha256(d_alt_bytes).hexdigest(), "application/json"),
+                f"{RELEASES_PREFIX}{rid2}/detector.onnx": ReleaseFile(f"{RELEASES_PREFIX}{rid2}/detector.onnx", b"detector2-bytes", hashlib.sha256(b"detector2-bytes").hexdigest(), "application/octet-stream"),
+                **{f"{RELEASES_PREFIX}{rid2}/{f.key.rsplit('/', 1)[1]}": f for f in files if f.key.rsplit("/", 1)[1] not in ("release.json", "detector.onnx")},
+            }
+            def dual_get(url, origin=None, method="GET", headers=None, live_doc=None, rid2_ok=True, rid2_cors=True):
+                path = url.split("cdn.example.org/", 1)[1].split("?")[0]
+                if path == CONFIG_KEY:
+                    return 200, {"content-type": "application/json"}, json.dumps(live_doc if live_doc is not None else cfg).encode()
+                f = served.get(path) or (served2.get(path) if rid2_ok else None)
+                if not f:
+                    return 404, {}, b""
+                h = {"content-type": f.content_type, "cache-control": RELEASE_CACHE}
+                if origin and (rid2_cors or not path.startswith(f"{RELEASES_PREFIX}{rid2}/")):
+                    h["access-control-allow-origin"] = origin
+                if headers and f.content_type == "application/json":
+                    h["content-encoding"] = "zstd"
+                return 200, h, f.data
+
+            seen_checked: list[tuple[str, object]] = []
+            record_verify = lambda *a, **k: (seen_checked.append((k["candidate"], k.get("geometric"))), 0)[1]
+            # Live has release=ptr; local keeps release=ptr and adds releases=[ptr2+geo2] -> only ptr2 checked, with geometric.
+            ptr2_geo = {**ptr2, "geometric": geo2}
+            assert pointer_gate(
+                "https://cdn.example.org", {**cfg, "release": ptr, "releases": [ptr2_geo]},
+                get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr}),
+                runtimes=same_models, verify_live=record_verify
+            ) is None
+            assert seen_checked == [(rid2, geo2)], seen_checked
+            # Both release and releases[] already live -> emergency namesOnly skips re-checking both.
+            assert pointer_gate(
+                "https://cdn.example.org", {**cfg, "namesOnly": True, "release": ptr, "releases": [ptr2]},
+                get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr, "releases": [ptr2]}),
+                runtimes=same_models, verify_live=lambda *a, **k: 1
+            ) is None, "emergency publish keeping live release + releases[] needs no re-check"
+            # Incompatible ORT minor in releases[] is refused.
+            assert "releases[0]" in (pointer_gate(
+                "https://cdn.example.org", {**cfg, "release": ptr, "releases": [ptr2]},
+                get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr}),
+                runtimes={"0.3.0": {"ortWeb": "1.30.0"}}, verify_live=lambda *a, **k: 0
+            ) or ""), "ORT-incompatible releases[] entry refused"
+            # Missing document for releases[] entry is refused.
+            assert "releases[0]" in (pointer_gate(
+                "https://cdn.example.org", {**cfg, "release": ptr, "releases": [ptr2]},
+                get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr}, rid2_ok=False),
+                runtimes=same_models, verify_live=lambda *a, **k: 0
+            ) or ""), "missing releases[] document refused"
+            # Failing verify_live for releases[] entry is refused.
+            assert "releases[0]" in (pointer_gate(
+                "https://cdn.example.org", {**cfg, "release": ptr, "releases": [ptr2]},
+                get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr}),
+                runtimes=same_models, verify_live=lambda *a, **k: 1
+            ) or ""), "unverified releases[] entry refused"
+
+            # 4. verify_release_live inspects releases[] alongside release
+            node_ids: list[str] = []
+            def node_track(a):
+                expect = a[a.index("--expect-id") + 1]
+                node_ids.append(expect)
+                return {"ok": True, "id": expect, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "skipped"}
+
+            both_doc = {**cfg, "release": ptr, "releases": [ptr2]}
+            assert verify_release_live("https://cdn.example.org", get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc),
+                                       node=node_track, extension_ids=["e" * 32]) == 0
+            assert node_ids == [rid, rid2], node_ids
+            assert verify_release_live("https://cdn.example.org", expect_id=rid2, get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc),
+                                       node=node_track, extension_ids=["e" * 32]) == 0
+            assert verify_release_live("https://cdn.example.org", expect_id="ffffffffffffffff",
+                                       get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc),
+                                       node=node_track, extension_ids=["e" * 32]) > 0
+            assert verify_release_live("https://cdn.example.org", get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc, rid2_ok=False),
+                                       node=node_track, extension_ids=["e" * 32]) > 0, "broken releases[] target fails verify-release-live"
+            assert verify_release_live("https://cdn.example.org", get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc, rid2_cors=False),
+                                       node=node_track, extension_ids=["e" * 32]) > 0, "bad CORS on releases[] target fails"
+            assert verify_release_live("https://cdn.example.org",
+                                       get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr, "releases": [ptr2_geo]}),
+                                       node=node_track, extension_ids=["e" * 32]) > 0, "missing geometric.json on releases[] target fails"
+            # Config with ONLY releases[] (no singular release) still verifies it.
+            node_ids.clear()
+            rels_only_doc = {**cfg, "releases": [ptr2]}
+            assert verify_release_live("https://cdn.example.org", get=lambda *a, **k: dual_get(*a, **k, live_doc=rels_only_doc),
+                                       node=node_track, extension_ids=["e" * 32]) == 0 and node_ids == [rid2]
+            assert verify_release_live("https://cdn.example.org", get=lambda *a, **k: dual_get(*a, **k, live_doc=rels_only_doc, rid2_ok=False),
+                                       node=node_track, extension_ids=["e" * 32]) > 0
+            # Malformed releases in live config.json fails verify-release-live even if release is valid.
+            assert verify_release_live("https://cdn.example.org",
+                                       get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr, "releases": "bad"}),
+                                       node=node_track, extension_ids=["e" * 32]) > 0
+            assert verify_release_live("https://cdn.example.org",
+                                       get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "releases": []}),
+                                       node=node_track, extension_ids=["e" * 32]) == 0
+
+            # 5. live_models inspects releases[] alongside release
+            lm_both = live_models("https://cdn.example.org", same_models, "0.3.0", None,
+                                  get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc))
+            assert [row[0] for row in lm_both] == [f"live release {rid}", f"live release {rid2}"], lm_both
+            lm_rels_only = live_models("https://cdn.example.org", same_models, "0.3.0", None,
+                                       get=lambda *a, **k: dual_get(*a, **k, live_doc=rels_only_doc))
+            assert [row[0] for row in lm_rels_only] == [f"live release {rid2}"], lm_rels_only
+            # Duplicate release id across release and releases[] is fetched once.
+            lm_dup = live_models("https://cdn.example.org", same_models, "0.3.0", None,
+                                 get=lambda *a, **k: dual_get(*a, **k, live_doc={**cfg, "release": ptr, "releases": [ptr]}))
+            assert [row[0] for row in lm_dup] == [f"live release {rid}"], lm_dup
+            # publish_release notices model diff against live releases[] entry and requires --sessions.
+            sp_no_cfg = SimpleNamespace(**{**vars(args), "config": None, "set_pointer": False, "dry_run": True, "sessions": False})
+            assert refused(lambda: publish_release(sp_no_cfg, tgt, s3=FakeS3(), node=node_ok, log=lambda _: None,
+                                                   get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc),
+                                                   runtimes=same_models)), "model diff against live releases[] entry requires --sessions"
+            assert publish_release(SimpleNamespace(**{**vars(sp_no_cfg), "sessions": True}), tgt, s3=FakeS3(), node=node_ok,
+                                   log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc),
+                                   runtimes=same_models) == 0, "--sessions allows model diff against live releases[]"
 
 
 if __name__ == "__main__":
