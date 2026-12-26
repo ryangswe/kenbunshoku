@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -665,6 +666,68 @@ MAX_GEOMETRIC_BYTES = 256 * 1024
 SPATIAL_INDEX_PATH = re.compile(r"^/vision/(?:releases|spatial)/[0-9a-f]{16}/spatial(?:-[0-9a-f]{16})?\.bin$")
 MAX_SPATIAL_BYTES = 256 * 1024
 SPATIAL_MAGIC = b"CVSPAT"
+SPATIAL_TOP_KEYS = ("schemaVersion", "kind", "index")
+SPATIAL_KINDS = ("spatial-stage", "spatial-settings")
+SPATIAL_BLOCKS = {
+    "index": {"path": "str", "sha256": "str", "bytes": "int"},
+    "candidates": {"embeddingTopK": "int", "maskedEmbeddingTopK": "int"},
+    "match": {"topKCells": "int", "topKFraction": "num", "neighborhoodRadius": "int"},
+    "fusion": {
+        "minEvidence": "num", "fullEvidence": "num", "minRawScore": "num",
+        "weight": "num", "penalty": "num", "baseline": "str", "reorder": "bool",
+    },
+    "gate": {"belowAccept": "bool", "sources": "strings"},
+}
+
+
+def spatial_config_problems(raw: object) -> list[str]:
+    """What the runtime's spatial config parser would ignore or misread (mirrors tabletopcv's
+    spatial_config_problems). Refused at publish so misplaced settings like top-level `config`
+    cannot silently fall back to defaults."""
+    if not isinstance(raw, dict):
+        return ["the settings must be a JSON object"]
+    setting_blocks = [k for k in SPATIAL_BLOCKS if k not in SPATIAL_TOP_KEYS]
+    problems: list[str] = []
+    unknown = sorted(str(k) for k in raw if k not in SPATIAL_BLOCKS and k not in SPATIAL_TOP_KEYS)
+    if unknown:
+        problems.append(f"unknown key(s) {', '.join(unknown)} (settings go in {', '.join(setting_blocks)})")
+    if "schemaVersion" in raw and (isinstance(raw["schemaVersion"], bool) or raw["schemaVersion"] != 1):
+        problems.append("schemaVersion must be 1")
+    if "kind" in raw and raw["kind"] not in SPATIAL_KINDS:
+        problems.append(f"kind must be {' or '.join(SPATIAL_KINDS)}")
+    for block, types in SPATIAL_BLOCKS.items():
+        if block not in raw:
+            continue
+        values = raw[block]
+        if not isinstance(values, dict):
+            problems.append(f"{block} must be an object")
+            continue
+        bad_keys = sorted(str(k) for k in values if k not in types)
+        if bad_keys:
+            problems.append(f"{block} has unknown key(s) {', '.join(bad_keys)} (expected {', '.join(types)})")
+        for key, kind in types.items():
+            if key not in values:
+                continue
+            val = values[key]
+            if kind == "bool":
+                if not isinstance(val, bool):
+                    problems.append(f"{block}.{key} must be true or false")
+            elif kind == "str":
+                if not isinstance(val, str):
+                    problems.append(f"{block}.{key} must be a string")
+            elif kind == "strings":
+                if not (val is None or (isinstance(val, list) and all(isinstance(v, str) for v in val))):
+                    problems.append(f"{block}.{key} must be null or a list of strings")
+            else:
+                try:
+                    finite = not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(val)
+                except OverflowError:
+                    finite = False
+                if not finite:
+                    problems.append(f"{block}.{key} must be a number")
+                elif kind == "int" and val != int(val):
+                    problems.append(f"{block}.{key} must be a whole number")
+    return problems
 
 
 def release_content_type(path: str) -> str:
@@ -1398,8 +1461,11 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
             ssettings = json.loads(sbytes)
         except json.JSONDecodeError:
             raise Refused(f"{sp_path}: not JSON")
-        if not isinstance(ssettings, dict) or ssettings.get("schemaVersion") != 1 or ssettings.get("kind") != "spatial-settings":
-            raise Refused(f"{sp_path}: must be a schemaVersion 1 spatial-settings JSON file")
+        if not isinstance(ssettings, dict) or ssettings.get("schemaVersion") != 1 or ssettings.get("kind") not in SPATIAL_KINDS:
+            raise Refused(f"{sp_path}: must be a schemaVersion 1 {' or '.join(SPATIAL_KINDS)} JSON file")
+        sp_cfg_problems = spatial_config_problems(ssettings)
+        if sp_cfg_problems:
+            raise Refused(f"{sp_path}: " + "; ".join(sp_cfg_problems))
         skey = spatial_index_key(ssettings, t.public_base)
         idx_info = ssettings.get("index") if isinstance(ssettings.get("index"), dict) else {}
         spatial_index_sha = idx_info.get("sha256")
@@ -3606,10 +3672,30 @@ def selftest_releases(refused) -> None:
                 "schemaVersion": 1,
                 "kind": "spatial-settings",
                 "index": {"path": f"/vision/releases/{rid_v20}/spatial.bin", "sha256": sp_bin_sha, "bytes": len(sp_bin_data)},
-                "config": {"embeddingTopK": 5},
+                "candidates": {"embeddingTopK": 5},
+                "fusion": {"minRawScore": 0.5, "penalty": 0.05},
             }
             sp_settings_bytes = json.dumps(sp_settings_doc).encode()
             (v20_dir / "spatial.json").write_bytes(sp_settings_bytes)
+
+            # spatial_config_problems() rejects misplaced keys (such as flat "config") and bad value types.
+            assert spatial_config_problems(sp_settings_doc) == []
+            assert spatial_config_problems({
+                "schemaVersion": 1, "kind": "spatial-stage",
+                "index": sp_settings_doc["index"],
+            }) == []
+            for bad_sp_doc in (
+                {**sp_settings_doc, "config": {"minRawScore": 0.5}},
+                {**sp_settings_doc, "schemaVersion": True},
+                {**sp_settings_doc, "kind": "other"},
+                {**sp_settings_doc, "fusion": {"unknownKey": 1}},
+                {**sp_settings_doc, "fusion": {"minRawScore": "0.5"}},
+                {**sp_settings_doc, "candidates": {"embeddingTopK": 5.5}},
+                {**sp_settings_doc, "gate": {"sources": [123]}},
+            ):
+                assert spatial_config_problems(bad_sp_doc), bad_sp_doc
+            bad_sp_file = Path(tmp) / "bad-spatial.json"
+            bad_sp_file.write_text(json.dumps({**sp_settings_doc, "config": {"minRawScore": 0.5}}))
 
             lr_v20 = load_local_release(v20_dir, v20_legal)
             bank_rf = next(f for f in lr_v20.pinned if f.key.endswith("/bank.bin"))
@@ -3639,6 +3725,12 @@ def selftest_releases(refused) -> None:
                 tgt, s3=FakeS3(), node=lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"},
                 log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=live_v20_cfg), runtimes=v20_runtimes,
             )), "webgpu-only release must require --requires-webgpu"
+            # Misplaced settings in spatial.json (e.g. flat "config" block) are refused before upload.
+            assert refused(lambda: publish_release(
+                SimpleNamespace(**{**vars(v20_args), "spatial": str(bad_sp_file), "dry_run": True}),
+                tgt, s3=FakeS3(), node=lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"},
+                log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=live_v20_cfg), runtimes=v20_runtimes,
+            )), "misplaced settings in spatial.json must be refused"
             # --set-pointer and --set-releases together is refused.
             assert refused(lambda: publish_release(
                 SimpleNamespace(**{**vars(v20_args), "set_pointer": True, "dry_run": True}),
