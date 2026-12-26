@@ -26,8 +26,9 @@ export function productConfig(dev: boolean) {
     dev,
     frames: { compute: COMPUTE_PAGE, view: TOOLTIP_PAGE },
     outline: { edgeColor: OUTLINE_COLOR, glowColor: OUTLINE_GLOW_COLOR },
-    // The geometric stage loads at the viewer's first pointer over the picture and checks only the
-    // card under the pointer (the toolkit's GEOMETRIC_OPTIONS). Kenbunshoku's release can carry it.
-    capabilities: { geometricStage: true },
+    // The geometric and zero-OpenCV spatial stages load at the viewer's first pointer over the
+    // picture (the toolkit's GEOMETRIC_OPTIONS and SPATIAL_OPTIONS). Kenbunshoku's releases can
+    // carry either stage.
+    capabilities: { geometricStage: true, spatialStage: true },
   };
 }

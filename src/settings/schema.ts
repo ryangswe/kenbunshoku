@@ -55,6 +55,9 @@ export interface Settings {
   /** The geometric stage (extra accuracy). Optional in the file; absent means on. `false` turns
    *  it off without a release. */
   geometric: boolean;
+  /** The zero-OpenCV spatial stage (`spatial.bin`). Optional in the file; absent means on.
+   *  `false` turns it off without a release. */
+  spatial?: boolean;
   /** The `release` field as written (null when absent); see the vendored remote-release.js (parsePointer). */
   release?: unknown;
   /** Optional version-targeted `releases[]` array as written; see the vendored remote-release.js (parsePointers). */
@@ -133,6 +136,13 @@ function geometricField(value: unknown, problems: string[]): boolean {
   if (typeof value === "boolean") return value;
   problems.push("geometric: ignored (not true or false); the stage stays on");
   return true;
+}
+
+function spatialField(value: unknown, problems: string[]): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "boolean") return value;
+  problems.push("spatial: ignored (not true or false); the stage stays on");
+  return undefined;
 }
 
 /** A language key: a lowercase base subtag (`fr`, `ja`), never `en` (English is the usual picture). */
@@ -220,6 +230,7 @@ export function validateSettings(raw: unknown, allowedHosts: readonly string[] =
     if (problem) problems.push(`fallbacks[${i}] dropped: ${problem}`);
     return problem === null;
   });
+  const spatial = spatialField(raw.spatial, problems);
   return {
     settings: {
       schemaVersion: 1,
@@ -229,6 +240,7 @@ export function validateSettings(raw: unknown, allowedHosts: readonly string[] =
       fallbacks: kept,
       update: updateField(raw.update, problems),
       geometric: geometricField(raw.geometric, problems),
+      ...(spatial !== undefined ? { spatial } : {}),
       release: raw.release === undefined ? null : raw.release,
       ...(raw.releases !== undefined ? { releases: raw.releases } : {}),
       localizedArt: localizedArtField(raw.localizedArt, allowedHosts, problems),

@@ -7,6 +7,11 @@ which has the full notes and the download. Versions before 0.5.0 are described o
 
 ## Unreleased
 
+- Upgraded the vendored cardvision runtime and shared hover host from 0.17.0 to 0.20.0
+  (`72f49a05aed7`, keeping the pinned OpenCV 5.0.0 geometric stage for bundled releases), added
+  WebGPU capability probing for dual-tier `requiresWebGpu` `releases[]` selection, and wired
+  remote zero-OpenCV `spatial.bin` (`LazyRangeSpatialIndex` HTTP Range) loading with an optional
+  `spatial: false` settings kill switch.
 - Updated the vendored cardvision runtime and shared hover host from 0.15.0 to 0.17.0
   (`9e5f4660bf77`, keeping the pinned OpenCV 5.0.0 geometric stage) and wired optional
   `releases[]` version-targeted CDN pointer selection in the compute frame.
