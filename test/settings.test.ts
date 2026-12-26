@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 
-import { parseGeometricPointer, parsePointer } from "../vendor/cardvision-browser/remote-release.js";
+import { parseGeometricPointer, parsePointer, parseSpatialPointer } from "../vendor/cardvision-browser/remote-release.js";
 import DEFAULT_CONFIG from "../cdn/config.json";
 import { UPDATE_URL_PREFIX } from "../src/constants.js";
 import { validateSettings as validateWithHosts } from "../src/settings/schema.js";
@@ -48,12 +48,14 @@ describe("validateSettings", () => {
     if (release !== null && release !== undefined) {
       expect(parsePointer(release).kind).toBe("pointer");
       expect(parseGeometricPointer(release).kind).not.toBe("malformed");
+      expect(parseSpatialPointer(release).kind).not.toBe("malformed");
     }
     if (releases !== null && releases !== undefined) {
       expect(Array.isArray(releases)).toBe(true);
       for (const entry of releases as unknown[]) {
         expect(parsePointer(entry).kind).toBe("pointer");
         expect(parseGeometricPointer(entry).kind).not.toBe("malformed");
+        expect(parseSpatialPointer(entry).kind).not.toBe("malformed");
       }
     }
     expect(rest).toEqual({
@@ -73,7 +75,7 @@ describe("validateSettings", () => {
     assertKenbunshokuDefaultShape(DEFAULT_CONFIG);
   });
 
-  it.runIf(IS_KENBUNSHOKU)("still accepts the bundled default shape when a live releases[] array is mirrored into it", () => {
+  it.runIf(IS_KENBUNSHOKU)("still accepts the bundled default shape when a live dual-tier releases[] array (with requiresWebGpu and spatial) is mirrored into it", () => {
     const withReleases = {
       ...DEFAULT_CONFIG,
       releases: [
@@ -82,10 +84,22 @@ describe("validateSettings", () => {
           path: "vision/releases/0123456789abcdef/release.json",
           sha256: "a".repeat(64),
           minimumExtensionVersion: "0.9.0",
-          geometric: {
-            path: "vision/releases/0123456789abcdef/geometric.json",
+          requiresWebGpu: true,
+          spatial: {
+            path: "vision/releases/0123456789abcdef/spatial.json",
             sha256: "b".repeat(64),
-            manifestSha256: "c".repeat(64),
+            indexSha256: "c".repeat(64),
+          },
+        },
+        {
+          id: "1122334455667788",
+          path: "vision/releases/1122334455667788/release.json",
+          sha256: "d".repeat(64),
+          minimumExtensionVersion: "0.9.0",
+          geometric: {
+            path: "vision/releases/1122334455667788/geometric.json",
+            sha256: "e".repeat(64),
+            manifestSha256: "f".repeat(64),
           },
         },
       ],

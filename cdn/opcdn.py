@@ -12,7 +12,8 @@ project's. See README.md (setup, usage) and SETTINGS.md (the config.json contrac
   opcdn.py publish-geo --dir PACKED --expect-sha256 SHA [--dry-run] [--fix-metadata]
   opcdn.py verify-geo  --dir PACKED --expect-sha256 SHA
   opcdn.py publish-release --release DIR --min-version X [--max-version Y] [--legal DIR]
-                   [--geometric FILE --geo-manifest-sha256 SHA] [--config F [--set-pointer]]
+                   [--requires-webgpu] [--geometric FILE --geo-manifest-sha256 SHA]
+                   [--spatial FILE [--spatial-bin FILE]] [--config F [--set-pointer | --set-releases]]
                    [--sessions] [--fix-metadata] [--dry-run]
   opcdn.py verify-release-live [--candidate ID | --config-url U] [--expect-id ID] [--sessions]
   opcdn.py publish-l10n --lang L --dir DIR [--dry-run] [--fix-metadata]   # card pictures in language L
@@ -321,6 +322,8 @@ def validate_config(cfg: object, public_base: Optional[str], warnings: Optional[
             check_source(f"fallbacks[{i}]", src)
     if "geometric" in cfg and cfg["geometric"] is not None and not isinstance(cfg["geometric"], bool):
         errs.append("config: geometric must be true, false or null (or absent)")
+    if "spatial" in cfg and cfg["spatial"] is not None and not isinstance(cfg["spatial"], bool):
+        errs.append("config: spatial must be true, false or null (or absent)")
     # cardLink is obsolete (extensions 0.1.0+ ignore it; earlier development builds required a
     # template or null), so it is only warned about; pointing at another project still refuses.
     if "cardLink" not in cfg:
@@ -658,6 +661,15 @@ RUNTIMES_PATH = Path(__file__).with_name("RUNTIMES.json")
 # (manifest.json, cardvision pack-features), or a series folder that grows (manifest-<16 hex>.json).
 GEO_MANIFEST_PATH = re.compile(r"^/vision/geo/[0-9a-f]{16}/(manifest\.json|manifest-[0-9a-f]{16}\.json)$")
 MAX_GEOMETRIC_BYTES = 256 * 1024
+# Where a pointer's spatial index binary may live (remote/spatial.ts SPATIAL_INDEX_PATH).
+SPATIAL_INDEX_PATH = re.compile(r"^/vision/(?:releases|spatial)/[0-9a-f]{16}/spatial(?:-[0-9a-f]{16})?\.bin$")
+MAX_SPATIAL_BYTES = 256 * 1024
+SPATIAL_MAGIC = b"CVSPAT"
+
+
+def release_content_type(path: str) -> str:
+    """Content-Type of a pinned release file (ONNX models and binary banks/indexes are binary)."""
+    return "application/octet-stream" if path.endswith((".onnx", ".bin")) else "application/json"
 
 
 def version_tuple(v: str) -> tuple[int, ...]:
@@ -684,6 +696,8 @@ def release_pointer_problems(rel: object, label: str = "release") -> list[str]:
         errs.append(f"config: {label}.minimumExtensionVersion is required, x.y.z")
     if "maximumExtensionVersion" in rel and (not isinstance(rel["maximumExtensionVersion"], str) or not VERSION_RE.match(rel["maximumExtensionVersion"])):
         errs.append(f"config: {label}.maximumExtensionVersion must be x.y.z (or left out)")
+    if "requiresWebGpu" in rel and not isinstance(rel["requiresWebGpu"], bool):
+        errs.append(f"config: {label}.requiresWebGpu must be true or false (or left out)")
     geo = rel.get("geometric")
     if geo is not None:
         if not isinstance(geo, dict):
@@ -694,6 +708,16 @@ def release_pointer_problems(rel: object, label: str = "release") -> list[str]:
             for k in ("sha256", "manifestSha256"):
                 if not isinstance(geo.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", geo[k]):
                     errs.append(f"config: {label}.geometric.{k} must be 64 lowercase hex digits")
+    sp = rel.get("spatial")
+    if sp is not None:
+        if not isinstance(sp, dict):
+            errs.append(f"config: {label}.spatial must be an object (or left out)")
+        else:
+            if isinstance(rid, str) and sp.get("path") != f"{RELEASES_PREFIX}{rid}/spatial.json":
+                errs.append(f"config: {label}.spatial.path must be exactly {RELEASES_PREFIX}{rid}/spatial.json")
+            for k in ("sha256", "indexSha256"):
+                if not isinstance(sp.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", sp[k]):
+                    errs.append(f"config: {label}.spatial.{k} must be 64 lowercase hex digits")
     return errs
 
 
@@ -743,6 +767,22 @@ def geo_index_key(settings: object, public_base: str) -> str:
     return u.path.lstrip("/")
 
 
+def spatial_index_key(settings: object, public_base: str) -> str:
+    """Rule S2 on a spatial settings file (parsed): its index.path resolves on the settings host
+    under /vision/releases/<16 hex>/spatial.bin or /vision/spatial/<16 hex>/spatial[-<16 hex>].bin.
+    Returns the binary's bucket key; refuses otherwise."""
+    path = settings.get("index", {}).get("path") if isinstance(settings, dict) and isinstance(settings.get("index"), dict) else None
+    if not isinstance(path, str) or not path:
+        raise Refused("the spatial settings file has no index.path")
+    base = urllib.parse.urlsplit(public_base.rstrip("/") + "/")
+    resolved = urllib.parse.urljoin(public_base.rstrip("/") + "/", path)
+    u = urllib.parse.urlsplit(resolved)
+    if (u.scheme, u.netloc) != (base.scheme, base.netloc) or u.username or u.password or u.query or u.fragment or not SPATIAL_INDEX_PATH.match(u.path):
+        raise Refused(f"spatial index.path {path!r} is not a spatial binary on {public_base} under "
+                      "/vision/(releases|spatial)/<16 hex>/spatial.bin: installs would run with the spatial stage off")
+    return u.path.lstrip("/")
+
+
 def geo_binding_problems(manifest: object, bank: object) -> list[str]:
     """The packed index serves the release's bank: the same SHA-256, and a row for every bank card."""
     if not isinstance(manifest, dict) or manifest.get("kind") != "geometric-index-packed":
@@ -779,6 +819,9 @@ class LocalRelease:
     legal: list[ReleaseFile]
     # The geometric stage's settings file, published as vision/releases/<id>/geometric.json (SETTINGS.md G2).
     geometric: Optional[ReleaseFile] = None
+    # The zero-OpenCV spatial stage's settings + binary index (vision/releases/<id>/spatial.json + spatial.bin).
+    spatial: Optional[ReleaseFile] = None
+    spatial_bin: Optional[ReleaseFile] = None
 
     @property
     def doc_file(self) -> ReleaseFile:
@@ -823,7 +866,7 @@ def load_local_release(folder: Path, legal_dir: Path) -> LocalRelease:
         sha = hashlib.sha256(data).hexdigest()
         if len(data) != ref.get("bytes") or sha != ref.get("sha256"):
             raise Refused(f"{f}: size or sha256 differs from the release document")
-        ctype = "application/octet-stream" if path.endswith(".onnx") else "application/json"
+        ctype = release_content_type(path)
         pinned.append(ReleaseFile(f"{RELEASES_PREFIX}{rid}/{path}", data, sha, ctype))
     legal = []
     for name, ctype in LEGAL_TYPES.items():
@@ -906,11 +949,13 @@ def remote_state(s3, bucket: str, files: list[ReleaseFile], fix_metadata: bool) 
 
 
 def upload_release(s3, bucket: str, lr: LocalRelease, todo: list[ReleaseFile], log: Callable[[str], None] = print) -> int:
-    """Step 5: the pinned and legal files, then release.json last within the folder; each one
-    HEAD-checked. Stops at the first failure: nothing after it is written."""
+    """Step 5: the pinned, legal, and spatial index files, then stage settings (geometric.json /
+    spatial.json), then release.json last within the folder; each one HEAD-checked. Stops at the
+    first failure: nothing after it is written."""
     doc = lr.doc_file
-    geo_key = lr.geometric.key if lr.geometric else None
-    order = ([f for f in todo if f.key not in (doc.key, geo_key)] + [f for f in todo if f.key == geo_key]
+    stage_keys = {k for k in (lr.geometric.key if lr.geometric else None, lr.spatial.key if lr.spatial else None) if k}
+    order = ([f for f in todo if f.key != doc.key and f.key not in stage_keys]
+             + [f for f in todo if f.key in stage_keys]
              + [f for f in todo if f.key == doc.key])
     for f in order:
         try:
@@ -965,14 +1010,41 @@ def write_release_index(s3, bucket: str, lr: LocalRelease, log: Callable[[str], 
     log(f"index: {RELEASES_INDEX_KEY} written")
 
 
-def pointer_block(lr: LocalRelease, min_v: str, max_v: Optional[str], geo_manifest_sha: Optional[str] = None) -> dict:
-    block = {"id": lr.id, "path": f"{RELEASES_PREFIX}{lr.id}/release.json", "sha256": hashlib.sha256(lr.doc_bytes).hexdigest(),
-             "minimumExtensionVersion": min_v}
+def pointer_block(lr: LocalRelease, min_v: str, max_v: Optional[str], geo_manifest_sha: Optional[str] = None,
+                  *, requires_webgpu: bool = False, spatial_index_sha: Optional[str] = None) -> dict:
+    block: dict = {"id": lr.id, "path": f"{RELEASES_PREFIX}{lr.id}/release.json",
+                   "sha256": hashlib.sha256(lr.doc_bytes).hexdigest(), "minimumExtensionVersion": min_v}
     if max_v:
         block["maximumExtensionVersion"] = max_v
+    if requires_webgpu:
+        block["requiresWebGpu"] = True
     if lr.geometric is not None and geo_manifest_sha:
         block["geometric"] = {"path": lr.geometric.key, "sha256": lr.geometric.sha256, "manifestSha256": geo_manifest_sha}
+    if lr.spatial is not None and spatial_index_sha:
+        block["spatial"] = {"path": lr.spatial.key, "sha256": lr.spatial.sha256, "indexSha256": spatial_index_sha}
     return block
+
+
+def pointer_tier_key(ptr: dict) -> tuple[Optional[str], Optional[str], bool]:
+    """The routing slot a releases[] entry occupies: version bounds plus requiresWebGpu flag."""
+    return (ptr.get("minimumExtensionVersion"), ptr.get("maximumExtensionVersion"), bool(ptr.get("requiresWebGpu")))
+
+
+def upsert_release_entry(releases: list[dict], block: dict) -> list[dict]:
+    """Replace an existing releases[] entry matching `block`'s id or routing slot in place, or append it."""
+    target_slot = pointer_tier_key(block)
+    out: list[dict] = []
+    replaced = False
+    for entry in releases:
+        if isinstance(entry, dict) and (entry.get("id") == block["id"] or pointer_tier_key(entry) == target_slot):
+            if not replaced:
+                out.append(block)
+                replaced = True
+            continue
+        out.append(entry)
+    if not replaced:
+        out.append(block)
+    return out
 
 
 def bundled_release_id(path: Optional[Path] = None) -> Optional[str]:
@@ -987,7 +1059,8 @@ def bundled_release_id(path: Optional[Path] = None) -> Optional[str]:
 def verify_release_live(public_base: str, candidate: Optional[str] = None, expect_id: Optional[str] = None,
                         sessions: bool = False, expect_sha: Optional[str] = None, extension_ids: Optional[list[str]] = None,
                         get=None, node=node_verify, config_url: Optional[str] = None,
-                        expect_files: Optional[dict[str, str]] = None, geometric: Optional[dict] = None) -> int:
+                        expect_files: Optional[dict[str, str]] = None, geometric: Optional[dict] = None,
+                        spatial: Optional[dict] = None) -> int:
     """verify-release-live (SETTINGS.md): every pointer in config.json (`release` and `releases[]`,
     or a single candidate id), its document, the runtime's own checks over https, and every file's
     headers. Returns failures."""
@@ -1003,7 +1076,7 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
     ids = extension_ids if extension_ids is not None else [x.strip() for x in os.environ.get("OPCDN_EXTENSION_IDS", "").split(",") if x.strip()]
 
     def verify_one(rid: str, want_doc_sha: Optional[str], geo: Optional[dict],
-                   files_sha: Optional[dict[str, str]] = None) -> None:
+                   files_sha: Optional[dict[str, str]] = None, sp: Optional[dict] = None) -> None:
         before = bad
         doc_url = f"{public_base}/{RELEASES_PREFIX}{rid}/release.json"
         status, h, doc_bytes = get(f"{doc_url}?{bust}")
@@ -1026,10 +1099,12 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
             return
         if not ids:
             fail("OPCDN_EXTENSION_IDS is not set: the CORS check needs each real extension id (store and unpacked)")
-        checks = [("release.json", "application/json", sha)] + [(r["path"], "application/octet-stream" if r["path"].endswith(".onnx") else "application/json", r["sha256"]) for r in pinned_refs(doc)]
+        checks = [("release.json", "application/json", sha)] + [(r["path"], release_content_type(r["path"]), r["sha256"]) for r in pinned_refs(doc)]
         checks += [(name, ctype, (files_sha or {}).get(name)) for name, ctype in LEGAL_TYPES.items()]
         if geo:
             checks.append(("geometric.json", "application/json", geo.get("sha256")))
+        if sp:
+            checks.append(("spatial.json", "application/json", sp.get("sha256")))
         bodies: dict[str, bytes] = {}
         for name, ctype, want_sha in checks:
             url = f"{public_base}/{RELEASES_PREFIX}{rid}/{name}"
@@ -1081,8 +1156,58 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
                         print(f"ok   geometric index {key}: bound to the release's bank, {len(m.get('cards', []))} cards")
             except (Refused, json.JSONDecodeError) as e:
                 fail(f"geometric.json: {e}")
-        elif not geo:
-            print("note: no geometric pointer: installs run this release with the geometric stage off")
+        if sp and "spatial.json" in bodies:
+            try:
+                sdoc = json.loads(bodies["spatial.json"])
+                skey = spatial_index_key(sdoc, public_base)
+                idx_info = sdoc.get("index") if isinstance(sdoc, dict) and isinstance(sdoc.get("index"), dict) else {}
+                if idx_info.get("sha256") != sp.get("indexSha256"):
+                    fail(f"spatial.json: index.sha256 {idx_info.get('sha256')!r} is not the pointer's {sp.get('indexSha256')!r}")
+                else:
+                    surl = f"{public_base}/{skey}"
+                    origin0 = f"chrome-extension://{ids[0]}" if ids else None
+                    sp_problems: list[str] = []
+                    hstatus, hh, _ = get(f"{surl}?{bust}", origin=origin0, method="HEAD")
+                    if hstatus != 200:
+                        sp_problems.append(f"HEAD HTTP {hstatus}")
+                    else:
+                        if hh.get("content-type") != "application/octet-stream":
+                            sp_problems.append(f"content-type {hh.get('content-type')!r}, want 'application/octet-stream'")
+                        if hh.get("cache-control") != RELEASE_CACHE:
+                            sp_problems.append(f"cache-control {hh.get('cache-control')!r}, want {RELEASE_CACHE!r}")
+                        want_bytes = idx_info.get("bytes")
+                        if isinstance(want_bytes, int) and hh.get("content-length") is not None:
+                            if str(want_bytes) != str(hh.get("content-length")):
+                                sp_problems.append(f"content-length {hh.get('content-length')!r}, want {want_bytes}")
+                        if nel_problem(hh):
+                            sp_problems.append(nel_problem(hh))
+                        for ext in ids:
+                            ext_origin = f"chrome-extension://{ext}"
+                            _, ch, _ = get(f"{surl}?{bust}", origin=ext_origin, method="HEAD")
+                            if ch.get("access-control-allow-origin") not in ("*", ext_origin):
+                                sp_problems.append(f"no CORS header for {ext_origin}")
+                    # Verify HTTP 206 Range + CVSPAT magic header (required by LazyRangeSpatialIndex).
+                    rstatus, rh, rdata = get(f"{surl}?{bust}", origin=origin0, headers={"Range": "bytes=0-63"})
+                    if rstatus != 206:
+                        sp_problems.append(f"Range bytes=0-63 returned HTTP {rstatus}, want 206")
+                    else:
+                        if len(rdata) != 64:
+                            sp_problems.append(f"Range bytes=0-63 returned {len(rdata)} bytes, want 64")
+                        if not rdata.startswith(SPATIAL_MAGIC):
+                            sp_problems.append(f"Range bytes=0-63 does not start with {SPATIAL_MAGIC!r}")
+                        cr = rh.get("content-range") or ""
+                        if not cr.startswith("bytes 0-63/"):
+                            sp_problems.append(f"content-range {cr!r}, want 'bytes 0-63/...'")
+                        if origin0 and rh.get("access-control-allow-origin") not in ("*", origin0):
+                            sp_problems.append(f"no CORS header on 206 Range response for {origin0}")
+                    if sp_problems:
+                        fail(f"spatial index {skey}: " + "; ".join(sp_problems))
+                    else:
+                        print(f"ok   spatial index {skey}: HTTP 206 Range + CVSPAT header verified ({idx_info.get('bytes', '?')} bytes)")
+            except (Refused, json.JSONDecodeError) as e:
+                fail(f"spatial.json: {e}")
+        if not geo and not sp:
+            print("note: no geometric or spatial pointer: installs run this release with both refinement stages off")
         delta = bad - before
         print(f"verify-release-live {rid}: " + ("all checks passed" if not delta else f"{delta} failure(s)"))
 
@@ -1092,7 +1217,7 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
             return bad
         if expect_id and candidate != expect_id:
             fail(f"release {candidate} is not the expected {expect_id}")
-        verify_one(candidate, expect_sha, geometric, expect_files)
+        verify_one(candidate, expect_sha, geometric, expect_files, sp=spatial)
         return bad
 
     url = config_url or f"{public_base}/{CONFIG_KEY}"
@@ -1133,7 +1258,7 @@ def verify_release_live(public_base: str, candidate: Optional[str] = None, expec
     for label, ptr in pointers:
         if len(pointers) > 1:
             print(f"-- {label}: release {ptr['id']}")
-        verify_one(ptr["id"], ptr["sha256"], ptr.get("geometric"))
+        verify_one(ptr["id"], ptr["sha256"], ptr.get("geometric"), sp=ptr.get("spatial"))
     if len(pointers) > 1:
         print(f"verify-release-live ({len(pointers)} pointers): " + ("all checks passed" if not bad else f"{bad} failure(s)"))
     return bad
@@ -1179,11 +1304,20 @@ def planned_config(args, lr: LocalRelease, block: dict, public_base: str) -> Opt
     no --config (the folder is published, the pointer not moved)."""
     if not args.config:
         return None
+    set_pointer = bool(getattr(args, "set_pointer", False))
+    set_releases = bool(getattr(args, "set_releases", False))
+    if set_pointer and set_releases:
+        raise Refused("--set-pointer and --set-releases cannot be used together")
     cfg = json.loads(Path(args.config).read_text())
-    if args.set_pointer:
+    if set_releases:
+        existing = cfg.get("releases")
+        if existing is not None and not isinstance(existing, list):
+            raise Refused(f"{args.config}: releases must be an array (or absent)")
+        cfg["releases"] = upsert_release_entry(list(existing or []), block)
+    elif set_pointer:
         cfg["release"] = block
-    elif cfg.get("release") != block:
-        raise Refused(f"{args.config}: its release field is not this release's pointer; set it to\n{json.dumps(block, indent=2)}\n(or pass --set-pointer)")
+    elif cfg.get("release") != block and not (isinstance(cfg.get("releases"), list) and block in cfg["releases"]):
+        raise Refused(f"{args.config}: neither its release nor its releases[] field has this release's pointer; set it to\n{json.dumps(block, indent=2)}\n(or pass --set-pointer / --set-releases)")
     errs = validate_config(cfg, public_base)
     if errs:
         raise Refused("; ".join(errs))
@@ -1196,14 +1330,18 @@ def planned_config(args, lr: LocalRelease, block: dict, public_base: str) -> Opt
 def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify, log: Callable[[str], None] = print,
                     get=None, runtimes: Optional[dict] = None) -> int:
     """publish-release (SETTINGS.md, "Publishing a release"): every check first (seal, runtimes,
-    models vs --sessions, the geometric settings and its index on the CDN, the config it would
-    write, remote state, the release index), then upload, the release index, verify live, and
-    config.json last; with --set-pointer the --config file is rewritten only after config.json is
-    uploaded. A dry run makes every check and writes nothing."""
+    models vs --sessions, the geometric or spatial settings and index, the config it would write,
+    remote state, the release index), then upload, the release index, verify live, and config.json
+    last; with --set-pointer or --set-releases the --config file is rewritten only after config.json
+    is uploaded. A dry run makes every check and writes nothing."""
     lr = load_local_release(Path(args.release), Path(args.legal) if args.legal else REPO / "release-legal")
     min_v, max_v = args.min_version, args.max_version
     if not min_v or not VERSION_RE.match(min_v) or (max_v and not VERSION_RE.match(max_v)):
         raise Refused("--min-version x.y.z is required (and --max-version, when given, is x.y.z)")
+    requires_webgpu = bool(getattr(args, "requires_webgpu", False))
+    eps = (lr.doc.get("runtime") or {}).get("executionProviders")
+    if isinstance(eps, list) and eps == ["webgpu"] and not requires_webgpu:
+        raise Refused("this release declares executionProviders=['webgpu'] only; pass --requires-webgpu so non-WebGPU browsers do not load it")
     runtimes = runtimes if runtimes is not None else json.loads(RUNTIMES_PATH.read_text())
     problems = runtime_problems(lr.doc, min_v, max_v, runtimes)
     if problems:
@@ -1247,22 +1385,77 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
             raise Refused("unbound: " + "; ".join(problems + ([cover] if cover else [])))
         lr.geometric = ReleaseFile(f"{RELEASES_PREFIX}{lr.id}/geometric.json", gbytes, hashlib.sha256(gbytes).hexdigest(), "application/json")
         log(f"geometric: {mkey} is on the CDN, pinned and bound to the bank ({len(m.get('cards', []))} cards)")
-    else:
-        log("note: no --geometric: installs would run this release with the geometric stage off")
-    block = pointer_block(lr, min_v, max_v, geo_sha)
+    spatial_index_sha = None
+    spatial_arg = getattr(args, "spatial", None)
+    if spatial_arg:
+        sp_path = Path(spatial_arg)
+        if not sp_path.is_file():
+            raise Refused(f"{sp_path}: missing")
+        sbytes = sp_path.read_bytes()
+        if len(sbytes) > MAX_SPATIAL_BYTES:
+            raise Refused(f"{sp_path}: over {MAX_SPATIAL_BYTES} bytes")
+        try:
+            ssettings = json.loads(sbytes)
+        except json.JSONDecodeError:
+            raise Refused(f"{sp_path}: not JSON")
+        if not isinstance(ssettings, dict) or ssettings.get("schemaVersion") != 1 or ssettings.get("kind") != "spatial-settings":
+            raise Refused(f"{sp_path}: must be a schemaVersion 1 spatial-settings JSON file")
+        skey = spatial_index_key(ssettings, t.public_base)
+        idx_info = ssettings.get("index") if isinstance(ssettings.get("index"), dict) else {}
+        spatial_index_sha = idx_info.get("sha256")
+        want_bytes = idx_info.get("bytes")
+        if not isinstance(spatial_index_sha, str) or not HEX64.fullmatch(spatial_index_sha):
+            raise Refused(f"{sp_path}: index.sha256 must be 64 lowercase hex digits")
+        if not isinstance(want_bytes, int) or want_bytes <= len(SPATIAL_MAGIC):
+            raise Refused(f"{sp_path}: index.bytes must be a positive integer")
+        sp_bin_arg = getattr(args, "spatial_bin", None)
+        if sp_bin_arg:
+            bin_path = Path(sp_bin_arg)
+        else:
+            cand1 = sp_path.resolve().parent / Path(skey).name
+            cand2 = Path(args.release).resolve() / Path(skey).name
+            bin_path = cand1 if cand1.is_file() else cand2
+        if not bin_path.is_file():
+            raise Refused(f"{bin_path}: missing spatial binary (pass --spatial-bin FILE if stored elsewhere)")
+        bdata = bin_path.read_bytes()
+        if not bdata.startswith(SPATIAL_MAGIC):
+            raise Refused(f"{bin_path}: does not start with {SPATIAL_MAGIC!r}")
+        if len(bdata) != want_bytes or hashlib.sha256(bdata).hexdigest() != spatial_index_sha:
+            raise Refused(f"{bin_path}: size or sha256 differs from {sp_path}")
+        lr.spatial = ReleaseFile(f"{RELEASES_PREFIX}{lr.id}/spatial.json", sbytes, hashlib.sha256(sbytes).hexdigest(), "application/json")
+        lr.spatial_bin = ReleaseFile(skey, bdata, spatial_index_sha, "application/octet-stream")
+        log(f"spatial: {skey} verified locally ({len(bdata)} bytes, sha256 {spatial_index_sha[:16]})")
+    if not args.geometric and not spatial_arg:
+        log("note: no --geometric or --spatial: installs would run this release with both refinement stages off")
+    block = pointer_block(lr, min_v, max_v, geo_sha, requires_webgpu=requires_webgpu, spatial_index_sha=spatial_index_sha)
     config = planned_config(args, lr, block, t.public_base)
+    set_releases = bool(getattr(args, "set_releases", False))
     if config is not None:
         cfg_doc = json.loads(config)
+        targets_releases = set_releases or (not args.set_pointer and isinstance(cfg_doc.get("releases"), list) and block in cfg_doc["releases"])
         if not getattr(args, "replace_live", False):  # the rest of the file must not be behind the live one
-            problem = live_config_gate(t.public_base, cfg_doc, get=get, check_release=False)
+            if targets_releases:
+                problem = live_config_gate(t.public_base, cfg_doc, get=get, check_release=True, check_releases=False,
+                                           keep_releases_except=block)
+            else:
+                problem = live_config_gate(t.public_base, cfg_doc, get=get, check_release=False)
             if problem:
                 raise Refused(problem)
+        other_target: dict = {}
+        if targets_releases and isinstance(cfg_doc.get("release"), dict):
+            other_target["release"] = cfg_doc["release"]
         other_releases = [p for p in (cfg_doc.get("releases") or []) if p != block]
         if other_releases:
-            problem = pointer_gate(t.public_base, {"releases": other_releases}, get=get, runtimes=runtimes, verify_live=verify_live)
+            other_target["releases"] = other_releases
+        if other_target:
+            problem = pointer_gate(t.public_base, other_target, get=get, runtimes=runtimes, verify_live=verify_live)
             if problem:
                 raise Refused(problem)
-    files = lr.pinned + lr.legal + ([lr.geometric] if lr.geometric else []) + [lr.doc_file]
+    files = (lr.pinned + lr.legal
+             + ([lr.spatial_bin] if lr.spatial_bin else [])
+             + ([lr.geometric] if lr.geometric else [])
+             + ([lr.spatial] if lr.spatial else [])
+             + [lr.doc_file])
     todo, there = remote_state(s3, t.bucket, files, args.fix_metadata)
     index = read_release_index(s3, t.bucket)
     log(f"remote: {len(todo)} to upload, {len(there)} already there")
@@ -1278,7 +1471,8 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
     write_release_index(s3, t.bucket, lr, log, idx=index, uploaded=bool(todo))
     verify_live = verify_live or verify_release_live
     if verify_live(t.public_base, candidate=lr.id, expect_sha=block["sha256"], sessions=args.sessions,
-                   expect_files={f.key.rsplit("/", 1)[1]: f.sha256 for f in lr.legal}, geometric=block.get("geometric")):
+                   expect_files={f.key.rsplit("/", 1)[1]: f.sha256 for f in lr.legal},
+                   geometric=block.get("geometric"), spatial=block.get("spatial")):
         log("the release folder did not verify live: config.json NOT written")
         return 1
     if config is None:
@@ -1287,10 +1481,10 @@ def publish_release(args, t: Target, s3=None, verify_live=None, node=node_verify
     if execute(s3, t.bucket, None, config, log=log):
         return 1
     copy_failed = False
-    if args.set_pointer:  # only once the live file has it, so this copy is never ahead of the live one
+    if args.set_pointer or set_releases:  # only once the live file has it, so this copy is never ahead of the live one
         try:
             Path(args.config).write_bytes(config)
-            log(f"{args.config}: release set")
+            log(f"{args.config}: {'releases[] updated' if set_releases else 'release set'}")
         except OSError as e:
             copy_failed = True
             log(f"{args.config} could NOT be written ({e}). The live config.json now names release {lr.id}; "
@@ -1344,26 +1538,29 @@ def pointer_gate(public_base: str, target: dict, get=None, runtimes: Optional[di
         if rt_problems:
             problems.extend(f"{label}: {p}" for p in rt_problems)
             continue
-        if (verify_live or verify_release_live)(public_base, candidate=rel["id"], expect_sha=rel["sha256"], geometric=rel.get("geometric")):
+        if (verify_live or verify_release_live)(public_base, candidate=rel["id"], expect_sha=rel["sha256"],
+                                                geometric=rel.get("geometric"), spatial=rel.get("spatial")):
             problems.append(f"config.json {label} points at release {rel['id']}, which does not verify live")
     return "; ".join(problems) if problems else None
 
 
-def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool = True) -> Optional[str]:
+def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool = True,
+                     check_releases: bool = True, keep_releases_except: Optional[dict] = None) -> Optional[str]:
     """`publish --config` and `publish-release --config` without --replace-live: why this file may not
     replace the live config.json, or None. Card updates change the live file on their own
-    (`publish-release --set-pointer` writes the pointer, `publish-l10n` adds a language), and the
-    repository's cdn/config.json only catches up in the next release pull request (an owner
-    decision). Until then a copy of it is behind, and publishing it would move installs back to an
-    older release, wipe or alter `releases[]`, drop a language, or undo an emergency `namesOnly` or
-    `geometric: false`. So the file's `release` block must equal the live one (not checked for
-    publish-release, which sets it), its `releases` block must equal the live one, every live
+    (`publish-release --set-pointer` / `--set-releases` writes the pointer, `publish-l10n` adds a
+    language), and the repository's cdn/config.json only catches up in the next release pull request
+    (an owner decision). Until then a copy of it is behind, and publishing it would move installs
+    back to an older release, wipe or alter `releases[]`, drop a language, or undo an emergency
+    `namesOnly`, `geometric: false`, or `spatial: false`. So the file's `release` block must equal
+    the live one (not checked for publish-release --set-pointer), its `releases` block must equal
+    the live one (or, for --set-releases, preserve every unrelated live entry), every live
     `localizedArt` entry must be in it unchanged (new languages may be added), a live `namesOnly:
-    true` must stay on, a live `geometric: false` must stay off, and a live primary on a WebP
-    generation must stay on that generation or a later one (an emergency `primary: null` or
-    `namesOnly: true` file still goes through). A rollback, or a deliberate switch, passes
-    --replace-live. No live file (HTTP 404) or one that is not JSON has nothing to keep, so it
-    passes."""
+    true` must stay on, live `geometric: false` and `spatial: false` must stay off, and a live
+    primary on a WebP generation must stay on that generation or a later one (an emergency
+    `primary: null` or `namesOnly: true` file still goes through). A rollback, or a deliberate
+    switch, passes --replace-live. No live file (HTTP 404) or one that is not JSON has nothing to
+    keep, so it passes."""
     get = get or http_get
     status, _, body = get(f"{public_base}/{CONFIG_KEY}?cb={random.getrandbits(32):x}")
     if status == 404:
@@ -1385,12 +1582,23 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
             problems.append(f"its release block differs from the live one (both name release {name(cr)})")
         else:
             problems.append(f"it names release {name(cr)}, but the live file names {name(lr)}")
-    if live.get("releases") != cfg.get("releases"):
+    if check_releases and live.get("releases") != cfg.get("releases"):
         lrs, crs = live.get("releases"), cfg.get("releases")
         if list_name(lrs) == list_name(crs):
             problems.append(f"its releases block differs from the live one (both name {list_name(crs)})")
         else:
             problems.append(f"its releases block is {list_name(crs)}, but the live file has {list_name(lrs)}")
+    elif not check_releases and keep_releases_except is not None and isinstance(live.get("releases"), list):
+        target_slot = pointer_tier_key(keep_releases_except)
+        target_id = keep_releases_except.get("id")
+        mine_rels = cfg.get("releases") if isinstance(cfg.get("releases"), list) else []
+        for entry in live["releases"]:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("id") == target_id or pointer_tier_key(entry) == target_slot:
+                continue
+            if entry not in mine_rels:
+                problems.append(f"it drops or alters live releases[] entry {name(entry)}")
     mine = cfg.get("localizedArt") if isinstance(cfg.get("localizedArt"), dict) else {}
     for lang, entry in sorted((live.get("localizedArt") or {}).items()):
         if lang not in mine:
@@ -1401,6 +1609,8 @@ def live_config_gate(public_base: str, cfg: dict, get=None, check_release: bool 
         problems.append("it turns off the live namesOnly switch")
     if live.get("geometric") is False and cfg.get("geometric") is not False:
         problems.append("it turns the geometric stage back on, which the live file switches off (geometric: false)")
+    if live.get("spatial") is False and cfg.get("spatial") is not False:
+        problems.append("it turns the spatial stage back on, which the live file switches off (spatial: false)")
     source = lambda c: c["primary"].get("template") if isinstance(c.get("primary"), dict) else None
     live_gen, mine_gen = webp_generation_of(source(live), public_base), webp_generation_of(source(cfg), public_base)
     emergency = cfg.get("namesOnly") is True or ("primary" in cfg and cfg["primary"] is None)
@@ -2092,9 +2302,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--legal", help="publish-release: LICENSE, NOTICE, PROVENANCE.md for this release (default release-legal/)")
     ap.add_argument("--geometric", help="publish-release: the release's geometric settings file (index.path on this CDN)")
     ap.add_argument("--geo-manifest-sha256", help="publish-release: the SHA-256 of that index's manifest")
-    ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config, after config.json is uploaded")
+    ap.add_argument("--spatial", help="publish-release: the release's spatial settings file (spatial.json; uploads spatial.bin too)")
+    ap.add_argument("--spatial-bin", help="publish-release: override local path to spatial.bin (default: beside --spatial or inside --release)")
+    ap.add_argument("--requires-webgpu", action="store_true", help="publish-release: set requiresWebGpu: true on the pointer")
+    ap.add_argument("--set-pointer", action="store_true", help="publish-release: write the pointer into --config's `release`, after config.json is uploaded")
+    ap.add_argument("--set-releases", action="store_true", help="publish-release: upsert the pointer into --config's `releases[]`, after config.json is uploaded")
     ap.add_argument("--replace-live", action="store_true",
-                    help="publish/publish-release --config: allow release/releases blocks, language entries, namesOnly, geometric or a WebP picture source that differ from the live config.json's (a rollback, or a deliberate switch)")
+                    help="publish/publish-release --config: allow release/releases blocks, language entries, namesOnly, geometric, spatial or a WebP picture source that differ from the live config.json's (a rollback, or a deliberate switch)")
     ap.add_argument("--sessions", action="store_true", help="also start the ONNX Runtime sessions in Node (a new model)")
     ap.add_argument("--candidate", help="verify-release-live: a release id on the CDN, without a pointer")
     ap.add_argument("--config-url", help="verify-release-live: read the pointer from this config.json")
@@ -3343,6 +3557,164 @@ def selftest_releases(refused) -> None:
             assert publish_release(SimpleNamespace(**{**vars(sp_no_cfg), "sessions": True}), tgt, s3=FakeS3(), node=node_ok,
                                    log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=both_doc),
                                    runtimes=same_models) == 0, "--sessions allows model diff against live releases[]"
+
+            # 6. v0.20.0 dual-tier releases[]: requiresWebGpu, bank.bin, spatial.json + spatial.bin, --set-releases, spatial: false
+            for value in (True, False, None):
+                assert validate_config(cfg | {"spatial": value}, None) == [], value
+            for value in ("false", 0, 1, {}):
+                assert validate_config(cfg | {"spatial": value}, None), value
+            assert "spatial stage back on" in lcg({**base_cfg, "spatial": False}, base_cfg)
+            assert lcg({**base_cfg, "spatial": False}, {**base_cfg, "spatial": False}) is None
+            assert lcg(base_cfg, {**base_cfg, "spatial": False}) is None
+
+            sp_ptr = {"path": f"{RELEASES_PREFIX}{rid}/spatial.json", "sha256": "e" * 64, "indexSha256": "f" * 64}
+            assert release_pointer_problems({**ok_ptr, "requiresWebGpu": True, "spatial": sp_ptr}) == []
+            for bad_v20 in ({**ok_ptr, "requiresWebGpu": "yes"}, {**ok_ptr, "spatial": "bad"},
+                            {**ok_ptr, "spatial": {**sp_ptr, "path": "vision/releases/ffffffffffffffff/spatial.json"}},
+                            {**ok_ptr, "spatial": {**sp_ptr, "indexSha256": "nope"}}):
+                assert release_pointer_problems(bad_v20), bad_v20
+
+            # Build a v0.20.0 WebGPU-only release with bank.bin + spatial.json + spatial.bin
+            rid_v20 = "28b7e5eaf7274f8f"
+            v20_dir = Path(tmp) / rid_v20
+            v20_dir.mkdir()
+            v20_legal = Path(tmp) / "legal_v20"
+            v20_legal.mkdir()
+            (v20_legal / "LICENSE").write_text("license")
+            (v20_legal / "NOTICE").write_text(f"Kenbunshoku models (release {rid_v20})\nmore")
+            (v20_legal / "PROVENANCE.md").write_text("provenance")
+            v20_refs = {}
+            for key, name in (("detector", "detector.onnx"), ("recognizer", "recognizer.onnx"), ("bank", "bank.bin"),
+                              ("groups", "bank.identity-groups.json"), ("catalog", "catalog.json")):
+                data = f"v20-{name}-bytes".encode()
+                (v20_dir / name).write_bytes(data)
+                v20_refs[key] = {"path": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+            v20_doc = {
+                "id": rid_v20,
+                "detector": v20_refs["detector"],
+                "recognizer": v20_refs["recognizer"],
+                "bank": v20_refs["bank"],
+                "identity": {"groups": v20_refs["groups"]},
+                "catalog": v20_refs["catalog"],
+                "runtime": {"ortWeb": "1.29.0", "executionProviders": ["webgpu"]},
+            }
+            (v20_dir / "release.json").write_text(json.dumps(v20_doc))
+            sp_bin_data = SPATIAL_MAGIC + b"\x00\x02" + b"S" * 120
+            sp_bin_sha = hashlib.sha256(sp_bin_data).hexdigest()
+            (v20_dir / "spatial.bin").write_bytes(sp_bin_data)
+            sp_settings_doc = {
+                "schemaVersion": 1,
+                "kind": "spatial-settings",
+                "index": {"path": f"/vision/releases/{rid_v20}/spatial.bin", "sha256": sp_bin_sha, "bytes": len(sp_bin_data)},
+                "config": {"embeddingTopK": 5},
+            }
+            sp_settings_bytes = json.dumps(sp_settings_doc).encode()
+            (v20_dir / "spatial.json").write_bytes(sp_settings_bytes)
+
+            lr_v20 = load_local_release(v20_dir, v20_legal)
+            bank_rf = next(f for f in lr_v20.pinned if f.key.endswith("/bank.bin"))
+            assert bank_rf.content_type == "application/octet-stream", "bank.bin is binary"
+            assert spatial_index_key(sp_settings_doc, "https://cdn.example.org") == f"vision/releases/{rid_v20}/spatial.bin"
+            assert spatial_index_key({"index": {"path": f"https://cdn.example.org/vision/spatial/{rid_v20}/spatial.bin"}},
+                                     "https://cdn.example.org") == f"vision/spatial/{rid_v20}/spatial.bin"
+            for bad_sp_path in ("https://optcgapi.com/vision/releases/28b7e5eaf7274f8f/spatial.bin",
+                                "/vision/releases/28b7e5eaf7274f8f/other.bin",
+                                "/vision/releases/28b7e5eaf7274f8f/spatial.bin?v=1"):
+                assert refused(lambda p=bad_sp_path: spatial_index_key({"index": {"path": p}}, "https://cdn.example.org")), bad_sp_path
+
+            # Publish v0.20.0 Tier-1 into releases[] via --set-releases + --requires-webgpu + --spatial
+            live_v20_cfg = {**cfg, "release": ptr, "releases": [ptr2]}
+            cfg_v20_file = Path(tmp) / "config-v20.json"
+            cfg_v20_file.write_text(json.dumps(live_v20_cfg))
+            v20_runtimes = {"0.9.0": {"ortWeb": "1.29.0", "bundledRelease": {"id": "f" * 16, "detectorSha256": "1" * 64, "recognizerSha256": "2" * 64}}}
+            v20_args = SimpleNamespace(
+                release=str(v20_dir), legal=str(v20_legal), min_version="0.9.0", max_version=None,
+                sessions=True, fix_metadata=False, dry_run=False, geometric=None, geo_manifest_sha256=None,
+                spatial=str(v20_dir / "spatial.json"), spatial_bin=None, requires_webgpu=True,
+                config=str(cfg_v20_file), set_pointer=False, set_releases=True, replace_live=False,
+            )
+            # WebGPU-only release without --requires-webgpu is refused.
+            assert refused(lambda: publish_release(
+                SimpleNamespace(**{**vars(v20_args), "requires_webgpu": False, "dry_run": True}),
+                tgt, s3=FakeS3(), node=lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"},
+                log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=live_v20_cfg), runtimes=v20_runtimes,
+            )), "webgpu-only release must require --requires-webgpu"
+            # --set-pointer and --set-releases together is refused.
+            assert refused(lambda: publish_release(
+                SimpleNamespace(**{**vars(v20_args), "set_pointer": True, "dry_run": True}),
+                tgt, s3=FakeS3(), node=lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"},
+                log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=live_v20_cfg), runtimes=v20_runtimes,
+            )), "--set-pointer and --set-releases are mutually exclusive"
+            # Stale local config that dropped an unrelated live releases[] entry (ptr2) is refused.
+            stale_v20_file = Path(tmp) / "config-v20-stale.json"
+            stale_v20_file.write_text(json.dumps({**cfg, "release": ptr}))
+            assert refused(lambda: publish_release(
+                SimpleNamespace(**{**vars(v20_args), "config": str(stale_v20_file), "dry_run": True}),
+                tgt, s3=FakeS3(), node=lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"},
+                log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=live_v20_cfg), runtimes=v20_runtimes,
+            )), "--set-releases refuses dropping an unrelated live releases[] entry"
+
+            # Full publish succeeds: uploads spatial.bin before spatial.json before release.json before config.json,
+            # keeps singular `release` and unrelated Tier-2 `ptr2`, and appends Tier-1 with requiresWebGpu + spatial.
+            s3_v20 = FakeS3()
+            seen_sp: list = []
+            real_verify, verify = verify, (lambda base, samples, get=None: 0)
+            try:
+                assert publish_release(
+                    v20_args, tgt, s3=s3_v20,
+                    node=lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"},
+                    log=lambda _: None, get=lambda *a, **k: dual_get(*a, **k, live_doc=live_v20_cfg),
+                    runtimes=v20_runtimes,
+                    verify_live=lambda *a, **k: (seen_sp.append(k.get("spatial")), 0)[1],
+                ) == 0
+            finally:
+                verify = real_verify
+            v20_keys = [p[0] for p in s3_v20.puts]
+            assert v20_keys.index(f"{RELEASES_PREFIX}{rid_v20}/spatial.bin") < v20_keys.index(f"{RELEASES_PREFIX}{rid_v20}/spatial.json")
+            assert v20_keys.index(f"{RELEASES_PREFIX}{rid_v20}/spatial.json") < v20_keys.index(f"{RELEASES_PREFIX}{rid_v20}/release.json")
+            assert v20_keys.index(f"{RELEASES_PREFIX}{rid_v20}/release.json") < v20_keys.index(CONFIG_KEY)
+            written_v20 = json.loads(cfg_v20_file.read_text())
+            assert written_v20["release"] == ptr, "singular release kept intact"
+            assert len(written_v20["releases"]) == 2 and written_v20["releases"][0] == ptr2
+            t1_ptr = written_v20["releases"][1]
+            assert t1_ptr["id"] == rid_v20 and t1_ptr["requiresWebGpu"] is True
+            assert t1_ptr["spatial"] == {
+                "path": f"{RELEASES_PREFIX}{rid_v20}/spatial.json",
+                "sha256": hashlib.sha256(sp_settings_bytes).hexdigest(),
+                "indexSha256": sp_bin_sha,
+            }
+            assert seen_sp == [t1_ptr["spatial"]]
+
+            # verify_release_live checks bank.bin (binary), spatial.json, and HTTP 206 Range + CVSPAT on spatial.bin
+            v20_served = {k: (data, ctype) for k, (data, _m, ctype, _c) in s3_v20.objects.items()}
+            def v20_get(url, origin=None, method="GET", headers=None, range_status=206, range_cors=True, bad_magic=False):
+                path = url.split("cdn.example.org/", 1)[1].split("?")[0]
+                if path not in v20_served:
+                    return 404, {}, b""
+                data, ctype = v20_served[path]
+                h = {"content-type": ctype, "cache-control": RELEASE_CACHE, "content-length": str(len(data))}
+                if origin:
+                    h["access-control-allow-origin"] = origin
+                if headers and "Range" in headers:
+                    if not range_cors:
+                        h.pop("access-control-allow-origin", None)
+                    chunk = (b"XXXXXX" + data[6:64]) if bad_magic else data[:64]
+                    if range_status == 206:
+                        h["content-range"] = f"bytes 0-63/{len(data)}"
+                        return 206, h, chunk
+                    return range_status, h, data
+                if headers and ctype == "application/json":
+                    h["content-encoding"] = "zstd"
+                return 200, h, b"" if method == "HEAD" else data
+            v20_node = lambda a: {"ok": True, "id": rid_v20, "bankEntries": 1, "bankCards": 1, "catalogCards": 1, "sessions": "ok"}
+            vl_v20 = lambda **k: verify_release_live(
+                "https://cdn.example.org", candidate=rid_v20, expect_sha=t1_ptr["sha256"],
+                node=v20_node, extension_ids=["e" * 32], spatial=t1_ptr["spatial"], **k,
+            )
+            assert vl_v20(get=v20_get) == 0, "v0.20.0 spatial + bank.bin verifies live"
+            assert vl_v20(get=lambda *a, **k: v20_get(*a, **k, range_status=200)) > 0, "HTTP 200 instead of 206 Range fails"
+            assert vl_v20(get=lambda *a, **k: v20_get(*a, **k, range_cors=False)) > 0, "missing CORS on 206 Range fails"
+            assert vl_v20(get=lambda *a, **k: v20_get(*a, **k, bad_magic=True)) > 0, "bad CVSPAT magic fails"
 
 
 if __name__ == "__main__":
