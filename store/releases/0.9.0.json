@@ -1,0 +1,13 @@
+{
+  "version": "0.9.0",
+  "chrome": { "submit": "auto", "publish": "default" },
+  "firefox": {
+    "releaseNotes": { "en-US": "0.9.0/amo-release-notes.en-US.md" },
+    "approvalNotes": "0.9.0/amo-approval-notes.md"
+  },
+  "permissionsChanged": false,
+  "before": [
+    { "url": "https://cdn.kenbunshoku.com/config.json", "why": "the settings file every install reads" },
+    { "url": "https://raw.githubusercontent.com/ryangswe/kenbunshoku/main/PRIVACY.md", "sha256": "bd171e5b0423612f01870a76506644af71ad68f0ae9f6c6fd410ffa01a10aba3", "why": "the privacy policy the Chrome listing links, with 0.9.0's notes on spatial byte-range requests, model download sizes, and local failure tracking" }
+  ]
+}

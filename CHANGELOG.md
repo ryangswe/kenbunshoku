@@ -7,19 +7,27 @@ which has the full notes and the download. Versions before 0.5.0 are described o
 
 ## Unreleased
 
-- Upgraded the vendored cardvision runtime and shared hover host from 0.17.0 to 0.20.0
-  (`d359b8eaa7ad`, keeping the pinned OpenCV 5.0.0 geometric stage for bundled releases), added
-  WebGPU capability probing for dual-tier `requiresWebGpu` `releases[]` selection with persistent
-  consecutive runtime-failure tracking, and wired remote zero-OpenCV `spatial.bin`
-  (`LazyRangeSpatialIndex` HTTP Range, with worker-side `spatialSettingsSha256` pinning) and an
-  optional `spatial: false` settings kill switch.
-- Updated the vendored cardvision runtime and shared hover host from 0.15.0 to 0.17.0
-  (`9e5f4660bf77`, keeping the pinned OpenCV 5.0.0 geometric stage) and wired optional
-  `releases[]` version-targeted CDN pointer selection in the compute frame.
+## 0.9.0 (2026-12-26)
+
+[GitHub release](https://github.com/ryangswe/kenbunshoku/releases/tag/v0.9.0)
+
+- Runs on the cardvision toolkit 0.20.0 (`d359b8eaa7ad`, keeping the pinned OpenCV 5.0.0
+  geometric stage for bundled and legacy releases). Adds WebGPU capability probing for dual-tier
+  `releases[]` selection, persistent tracking of consecutive post-preparing runtime failures, and
+  support for remote zero-OpenCV spatial verification (`spatial.bin` read in small HTTP byte ranges
+  on hover, with worker-side `spatial.json` SHA-256 pinning and a `spatial: false` settings switch).
+  PRIVACY.md says so.
+  ([#103](https://github.com/ryangswe/kenbunshoku/pull/103),
+  [#104](https://github.com/ryangswe/kenbunshoku/pull/104),
+  [#106](https://github.com/ryangswe/kenbunshoku/pull/106))
+- Overlapping background settings refreshes now share one in-flight request instead of issuing
+  duplicate CDN fetches.
+  ([#105](https://github.com/ryangswe/kenbunshoku/pull/105))
 - When the list of card pictures in your language does not finish downloading within 15 seconds,
   cards now show their usual pictures. Before, they could keep the pictures of the language you
-  had picked earlier. Not merged yet.
+  had picked earlier.
   ([#101](https://github.com/ryangswe/kenbunshoku/pull/101))
+- Ships the same bundled recognition release as 0.8.0, B2.1, and asks for the same permissions.
 
 ## 0.8.0 (2026-12-09)
 
