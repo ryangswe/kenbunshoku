@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-09T00:00:00Z",
+  "updatedAt": "2026-12-26T00:00:00Z",
   "namesOnly": false,
   "primary": {
     "id": "cdn",
@@ -20,8 +20,8 @@
   "localizedArt": {
     "fr": {
       "template": "https://cdn.kenbunshoku.com/l10n/fr/{sourceFile}",
-      "list": "https://cdn.kenbunshoku.com/l10n/fr/list.ddb069cb3b520595.json",
-      "listSha256": "ddb069cb3b520595c1b5ecd4b00b2ea383af0a34069b080358dc4981cd9d65cf"
+      "list": "https://cdn.kenbunshoku.com/l10n/fr/list.ff8a90150348dcef.json",
+      "listSha256": "ff8a90150348dcef4ed2b599be5dff716e5841d85c164905bd8acc8a3e4e80eb"
     },
     "ja": {
       "template": "https://cdn.kenbunshoku.com/l10n/ja/{sourceFile}",
@@ -35,18 +35,18 @@
     }
   },
   "update": {
-    "latest": "0.8.0",
-    "url": "https://github.com/ryangswe/kenbunshoku/releases/tag/v0.8.0"
+    "latest": "0.9.0",
+    "url": "https://github.com/ryangswe/kenbunshoku/releases/tag/v0.9.0"
   },
   "release": {
-    "id": "36a7fd9544330a76",
-    "path": "vision/releases/36a7fd9544330a76/release.json",
-    "sha256": "afdee90a2e487bd02049c23c799c0ffc5e52b6936a49882648a32883abd2d50d",
+    "id": "252cadded6116417",
+    "path": "vision/releases/252cadded6116417/release.json",
+    "sha256": "e3edcaf44b21771940cc3d665d7b5d0b32f360525c016daed9b7397632e939da",
     "minimumExtensionVersion": "0.2.0",
     "geometric": {
-      "path": "vision/releases/36a7fd9544330a76/geometric.json",
-      "sha256": "4242f9ba0d843f75ce0248f20412f74d0171ff1f5a38d6816743acd6be4db89b",
-      "manifestSha256": "8620833aa260655c9dd526266dc7d5383348e72bf8fc7be5b5fedf1c8fb3b6b1"
+      "path": "vision/releases/252cadded6116417/geometric.json",
+      "sha256": "7cabc62f2c27bf75559f61b0e770b7e431a94bf60b593376cec03827f0f069aa",
+      "manifestSha256": "c9a8a9602ee4c5e8e32004a83dcb506ea796cd9de83a5150d84e1cbe702070b2"
     }
   }
 }
