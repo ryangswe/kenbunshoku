@@ -13,18 +13,25 @@ shown over a card back or an empty part of the table as wrong. Unknown or unread
 points are excluded from these rates, and so is a name shown just off a face of that same card;
 see the model card for the counts. In brackets, 95% intervals over recording groups.
 
-These are held-out Python evaluation results for B2, not a held-out test of the shipping browser
-extension. B2.1, the release built into the extension, has the same models and vector bank, with
-one catalog entry corrected and the identity grouping that follows from it.
+These are held-out Python evaluation results, not a held-out test of the shipping browser
+extension. B2.1, the release built into the extension, has the same models and vector bank as B2,
+with one catalog entry corrected and the identity grouping that follows from it. From version
+0.9.0, browsers with WebGPU load a newer remote release (`190f1a4f7f5f5d15`, using cardvision
+0.20.0 models and a byte-range spatial check in place of the OpenCV geometric stage), evaluated
+later on that same 25-frame held-out set against its 5,887-card catalog. Browsers without WebGPU
+(including Firefox), or after repeated WebGPU runtime failures, use the B2-family release.
 
 | | Named right | Wrong of shown |
 | --- | --- | --- |
 | B2 models only — Python evaluation | 221/297 = 74.4% (50.3–83.8) | 9/230 = 3.9% (1.6–11.8) |
 | B2 + geometric stage — Python evaluation | 249/297 = 83.8% (62.5–91.8) | 7/256 = 2.7% (0.6–10.3) |
+| WebGPU release (`190f1a4f7f5f5d15`) + spatial stage — Python evaluation | 275/297 = 92.6% (84.2–96.0) | 3/278 = 1.1% (0.0–4.2) |
 
-The browser uses the models-only pipeline when geometry is unavailable or disabled, and adds the
-geometric check when it loads and remains active. The table measures those pipelines in Python,
-not their browser accuracy.
+On 0.9.0+ with WebGPU, the browser runs the WebGPU release with its spatial check (reading small
+byte ranges from `spatial.bin` on hover instead of downloading the ~60 MB geometric feature file).
+Without WebGPU, or on earlier extension versions, the browser uses the B2-family models-only
+pipeline when geometry is unavailable or disabled, and adds the geometric check when it loads and
+remains active. The table measures those pipelines in Python, not their browser accuracy.
 
 The held-out geometric-stage results above were measured in Python. The browser implementation
 of the check was compared with Python on development data only, not on the held-out set. On
@@ -50,9 +57,11 @@ itself off where it is too slow.
 ## Limits
 
 - **A small test.** 25 frames from 9 recording groups, so the intervals are wide.
-- **Physical play is well below digital.** With the models only, 68/124 physical faces were
-  named right against 153/173 digital ones; with the geometric stage, 84/124 and 165/173 (both
-  Python evaluation). Webcam and phone footage is the hardest.
+- **Physical play is still below digital.** On the held-out set (Python evaluation), B2 named
+  68/124 physical faces right against 153/173 digital ones with the models only, and 84/124
+  against 165/173 with the geometric stage. The WebGPU release (`190f1a4f7f5f5d15`) with its
+  spatial stage named 108/124 physical faces right (3/111 wrong of shown) against 167/173 digital
+  ones (0/167 wrong of shown). Webcam and phone footage remains the hardest.
 - **SAMPLE-stamped art and DON!! cards.** Most official images of set and starter cards, which
   the models compare against, carry a "SAMPLE" overprint that physical cards do not, and the
   many DON!! art variants count as one card.
