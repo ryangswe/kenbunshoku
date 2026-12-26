@@ -30,11 +30,13 @@ import {
   checkRemoteSpatial,
   chooseRelease,
   chosenBeforeFetch,
+  clearRuntimeFailure,
   decisionLine,
   fallbackRequest,
   geometricLine,
   parseGeometricPointer,
   parseSpatialPointer,
+  recordRuntimeFailure,
   recordSkip,
   spatialFallbackRequest,
   spatialLine,
@@ -195,9 +197,7 @@ void (async () => {
               const bundledFallback = spatialFallbackRequest(fallbackRequest(bundled, geoField), spField);
               // Chosen before anything was fetched (rules 1-5, including webgpu-required): keep the bundled stage.
               if (choice.source === "bundled") {
-                return chosenBeforeFetch(choice.reason) || choice.reason === "webgpu-required"
-                  ? choice
-                  : { ...choice, request: bundledFallback };
+                return chosenBeforeFetch(choice.reason) ? choice : { ...choice, request: bundledFallback };
               }
               let request = choice.request;
               const check = await checkRemoteGeometric(geoField, page.geometric !== null, { fetch: (...args) => fetch(...args), sha256Hex, settingsUrl });
@@ -210,8 +210,14 @@ void (async () => {
                 const spCheck = await checkRemoteSpatial(spField, spatialEnabled, { fetch: (...args) => fetch(...args), sha256Hex, settingsUrl });
                 spatialReason = spCheck.ok ? "ok" : spCheck.reason;
                 console.info(spatialLine(CONFIG.name, choice.pointer.id, spCheck));
-                if (spCheck.ok) {
-                  request = { ...request, spatialUrl: spCheck.url, spatialIndexSha256: spCheck.indexSha256, spatialLazy: true };
+                if (spCheck.ok && spField.kind === "pointer") {
+                  request = {
+                    ...request,
+                    spatialUrl: spCheck.url,
+                    spatialSettingsSha256: spField.spatial.sha256,
+                    spatialIndexSha256: spCheck.indexSha256,
+                    spatialLazy: true,
+                  };
                 }
               } else {
                 spatialReason = "spatial-absent";
@@ -219,6 +225,8 @@ void (async () => {
               return { ...choice, request, fallback: bundledFallback };
             },
             recordSkip: (pointer, reason) => void recordSkip(chrome.storage.local, pointer, reason).catch(() => undefined),
+            recordFailure: (pointer, reason) => void recordRuntimeFailure(chrome.storage.local, pointer, reason).catch(() => undefined),
+            onRemoteReady: (pointer) => void clearRuntimeFailure(chrome.storage.local, pointer).catch(() => undefined),
           }
         : {}),
       onDecision: (d) => {
